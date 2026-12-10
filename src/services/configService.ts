@@ -37,7 +37,17 @@ export const qolConfigIntroducedIn = {
 
 type TQolConfigKey = keyof typeof qolConfigIntroducedIn;
 
+export interface IArchipelagoConfig {
+    enabled?: boolean;
+    server?: string; // address of the Archipelago room, e.g. "archipelago.gg:38281"
+    slotName?: string;
+    password?: string;
+    account?: string; // email or display name of the account that plays this slot (default: the only account)
+    locationMessages?: boolean; // send an inbox message when a check is found (default: true)
+}
+
 export interface IConfig {
+    archipelago?: IArchipelagoConfig;
     /** @deprecated */ mongodbUrl?: string;
     database:
         | string

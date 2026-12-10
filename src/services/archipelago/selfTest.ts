@@ -1,0 +1,143 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
+import { applyInventoryGrant } from "./archipelagoService.ts";
+import { applyPatchToConfigFile } from "./patchFile.ts";
+import type { IApPatch } from "./patchFile.ts";
+import { readZipEntries } from "./zipReader.ts";
+
+// A zip made by Python's zipfile: archipelago.json and slot.json deflated, stored.txt stored.
+const ZIP_FIXTURE =
+    "UEsDBBQAAAAIAEijiV390g2qFAAAABIAAAAQAAAAYXJjaGlwZWxhZ28uanNvbqtWSk/MTVWyUlDyL0jNC3dTqgUAUEsDBBQAAAAIAEijiV2A6noiFwAAAP0AAAAJAAAAc2xvdC5qc29uq1bKSM3JyVeyUlAqzy/KSVEYOaRSLQBQSwMEFAAAAAAAAAAhAM9iIBkFAAAABQAAAAoAAABzdG9yZWQudHh0cGxhaW5QSwECFAMUAAAACABIo4ld/dINqhQAAAASAAAAEAAAAAAAAAAAAAAAgAEAAAAAYXJjaGlwZWxhZ28uanNvblBLAQIUAxQAAAAIAEijiV2A6noiFwAAAP0AAAAJAAAAAAAAAAAAAACAAUIAAABzbG90Lmpzb25QSwECFAMUAAAAAAAAACEAz2IgGQUAAAAFAAAACgAAAAAAAAAAAAAAgAGAAAAAc3RvcmVkLnR4dFBLBQYAAAAAAwADAK0AAACtAAAAAAA=";
+
+// Mongoose document arrays give their elements a toJSON(); a plain array does not.
+const fakeDocumentArray = <T extends object>(): T[] => {
+    const array: T[] = [];
+    array.push = (...items: T[]): number =>
+        Array.prototype.push.call(array, ...items.map(item => ({ ...item, toJSON: () => item })));
+    return array;
+};
+
+const fail = (what: string): boolean => {
+    console.log(`Archipelago self-test failed: ${what}`);
+    return false;
+};
+
+export const selfTestArchipelago = (): boolean => {
+    // zip reader
+    const entries = readZipEntries(Buffer.from(ZIP_FIXTURE, "base64"));
+    if (entries.size != 3) {
+        return fail(`zip reader found ${entries.size} entries instead of 3`);
+    }
+    if (entries.get("archipelago.json")?.toString() != '{"game": "OpenWF"}') {
+        return fail("zip reader: deflated entry differs");
+    }
+    if (entries.get("stored.txt")?.toString() != "plain") {
+        return fail("zip reader: stored entry differs");
+    }
+
+    // config merge: keeps what the player set, applies what the YAML asked for
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "openwf-ap-"));
+    try {
+        const patch = {
+            config: { archipelago: { enabled: true, server: "", slotName: "Slot", password: "" }, skipTutorial: true },
+            slot: {
+                slot_name: "Slot",
+                slot_data: { server_config_overrides: { skipTutorial: true, tunables: { prohibitTeleport: true } } }
+            }
+        } as unknown as IApPatch;
+        const file = path.join(folder, "config.json");
+        if (applyPatchToConfigFile(patch, file) != "created") {
+            return fail("config.json was not created");
+        }
+        fs.writeFileSync(
+            file,
+            JSON.stringify({
+                httpPort: 8080,
+                tunables: { prohibitFreecam: true },
+                archipelago: { enabled: false, server: "localhost:38281", password: "pw" }
+            })
+        );
+        if (applyPatchToConfigFile(patch, file) != "updated") {
+            return fail("config.json was not updated");
+        }
+        const merged = JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, Record<string, unknown>>;
+        if (
+            merged.httpPort !== (8080 as unknown) ||
+            merged.tunables.prohibitFreecam !== true ||
+            merged.tunables.prohibitTeleport !== true ||
+            merged.archipelago.server != "localhost:38281" ||
+            merged.archipelago.password != "pw" ||
+            merged.archipelago.enabled !== true ||
+            merged.archipelago.slotName != "Slot"
+        ) {
+            return fail("config merge lost or missed a setting");
+        }
+        if (applyPatchToConfigFile(patch, file) != "unchanged") {
+            return fail("applying the same patch twice changed config.json");
+        }
+        if (!fs.existsSync(file + ".bak")) {
+            return fail("no config.json.bak was made");
+        }
+    } finally {
+        fs.rmSync(folder, { recursive: true, force: true });
+    }
+
+    // grants that only touch the inventory document
+    const inventory = {
+        Missions: [],
+        QuestKeys: fakeDocumentArray(),
+        FusionPoints: 0
+    } as unknown as TInventoryDatabaseDocument;
+    const granted: string[] = [];
+    const junction = applyInventoryGrant(
+        inventory,
+        { kind: "junction", planet: "Mars", node: "EarthToMarsJunction" },
+        "Mars Junction Activation",
+        "Found by you",
+        granted
+    );
+    if (
+        !junction?.length ||
+        inventory.Missions[0]?.Tag != "EarthToMarsJunction" ||
+        granted[0] != "EarthToMarsJunction"
+    ) {
+        return fail("junction grant did not complete the junction");
+    }
+    applyInventoryGrant(
+        inventory,
+        { kind: "junction", planet: "Mars", node: "EarthToMarsJunction" },
+        "x",
+        "y",
+        granted
+    );
+    if (inventory.Missions.length != 1) {
+        return fail("junction grant was applied twice");
+    }
+    applyInventoryGrant(
+        inventory,
+        { kind: "quest_access", quest: "/Lotus/Types/Keys/Foo/FooQuestKeyChain" },
+        "x",
+        "y",
+        granted
+    );
+    if (inventory.QuestKeys[0].ItemType != "/Lotus/Types/Keys/Foo/FooQuestKeyChain") {
+        return fail("quest access grant did not add the quest key");
+    }
+    const endo = applyInventoryGrant(
+        inventory,
+        { kind: "filler", filler: "endo_small" },
+        "Small Endo Bundle",
+        "y",
+        granted
+    );
+    if (inventory.FusionPoints != 1000 || endo?.[0].att) {
+        return fail("endo filler did not add Endo");
+    }
+    const item = applyInventoryGrant(inventory, { kind: "item", type: "/Lotus/Powersuits/Foo" }, "Foo", "y", granted);
+    if (item?.[0].att?.[0] != "/Lotus/Powersuits/Foo") {
+        return fail("item grant did not attach the item to the message");
+    }
+    return true;
+};

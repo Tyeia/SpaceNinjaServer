@@ -24,6 +24,7 @@ import { addString } from "../helpers/stringHelpers.ts";
 import { unlockShipFeature } from "./personalRoomsService.ts";
 import { eEquipmentFeatures } from "../types/equipmentTypes.ts";
 import { BV_LATEST } from "../constants/gameVersions.ts";
+import { archipelagoOnQuestCompleted } from "./archipelago/archipelagoService.ts";
 
 export interface IUpdateQuestRequest {
     QuestKeys: IQuestKeyClient[];
@@ -282,6 +283,7 @@ const handleQuestCompletion = async (
     isRerun: boolean = false
 ): Promise<void> => {
     logger.debug(`completed quest ${questKey}`);
+    archipelagoOnQuestCompleted(questKey);
 
     if (inventory.ActiveQuest == questKey) inventory.ActiveQuest = "";
     if (questKey == "/Lotus/Types/Keys/OrokinMoonQuest/OrokinMoonQuestKeyChain") {

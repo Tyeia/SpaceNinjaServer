@@ -1,5 +1,6 @@
 interface IArguments {
     configPath?: string;
+    archipelagoPatch?: string;
     test?: boolean;
     dev?: boolean;
     secret?: string;
@@ -12,6 +13,10 @@ for (let i = 2; i < process.argv.length; ) {
     switch (process.argv[i++]) {
         case "--configPath":
             args.configPath = process.argv[i++];
+            break;
+
+        case "--archipelagoPatch":
+            args.archipelagoPatch = process.argv[i++];
             break;
 
         case "--test":

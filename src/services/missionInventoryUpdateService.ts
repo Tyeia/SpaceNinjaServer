@@ -128,6 +128,7 @@ import { corpusDeathSquadInfo, grineerDeathSquadInfo } from "./invasionService.t
 import { libraryTargetToAvatar } from "../constants/synthesis.ts";
 import { buildVersionToInt, wikiDateToBuildVersionInt } from "../helpers/versionHelper.ts";
 import baro from "../constants/baro.ts";
+import { archipelagoHandleMission } from "./archipelago/archipelagoService.ts";
 
 const getRotations = async (
     rewardInfo: IRewardInfo,
@@ -417,9 +418,11 @@ export const addMissionInventoryUpdates = async (
                 break;
             }
             case "Missions":
-                addMissionComplete(inventory, value);
-                if (value.Tier) {
-                    await ensureUserHasSteelPathRewards(inventory);
+                if (archipelagoHandleMission(inventory, value)) {
+                    addMissionComplete(inventory, value);
+                    if (value.Tier) {
+                        await ensureUserHasSteelPathRewards(inventory);
+                    }
                 }
                 break;
             case "CompletedAlerts":

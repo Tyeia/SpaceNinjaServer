@@ -23,3 +23,8 @@ yarn.lock
 # MongoDB data
 /database
 /db-data
+
+# Archipelago
+/archipelago-state.json
+*.apopenwf
+config.json.bak
