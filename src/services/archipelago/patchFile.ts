@@ -16,7 +16,8 @@ export type TApGrant =
 export type TApTrigger =
     | { kind: "node"; node: string; region: string }
     | { kind: "quest_reward"; quest: string; type: string; trigger: string }
-    | { kind: "quest_unlock"; target: string; sources: string[] };
+    | { kind: "quest_unlock"; target: string; sources: string[] }
+    | { kind: "tutorial_gear"; slot: string };
 
 export interface IApPatchItem {
     name: string;
