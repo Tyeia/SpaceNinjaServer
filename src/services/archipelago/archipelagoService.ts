@@ -7,6 +7,7 @@ import { addQuestKey } from "../questService.ts";
 import { createMessage } from "../inboxService.ts";
 import { unlockShipFeature } from "../personalRoomsService.ts";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
+import { accountCheatBooleans } from "../../types/inventoryTypes/inventoryTypes.ts";
 import type { IMission } from "../../types/inventoryTypes/inventoryTypes.ts";
 import { ArchipelagoClient } from "./client.ts";
 import type { IApConnected, IApReceivedItem } from "./client.ts";
@@ -96,6 +97,9 @@ export const startArchipelago = (): void => {
     }
 
     setInterval(() => void deliverPending(), RETRY_DELIVERY_MS).unref();
+    if (state.accountId) {
+        void applyAccountCheats(state.accountId).catch(logCheatError);
+    }
     connect();
 };
 
@@ -196,6 +200,7 @@ const resolveAccountId = async (): Promise<string | undefined> => {
         state.accountId = matches[0]._id.toString();
         saveState(state);
         logger.info(`Archipelago: using account ${matches[0].DisplayName}`);
+        void applyAccountCheats(state.accountId).catch(logCheatError);
         return state.accountId;
     }
     return undefined;
@@ -206,7 +211,12 @@ const bindAccount = (accountId: Types.ObjectId | string): void => {
         state.accountId = accountId.toString();
         saveState(state);
         logger.info(`Archipelago: using account ${state.accountId}`);
+        void applyAccountCheats(state.accountId).catch(logCheatError);
     }
+};
+
+const logCheatError = (e: unknown): void => {
+    logger.error(`Archipelago: failed to turn on account cheats: ${(e as Error).message}`);
 };
 
 const deliverPending = async (): Promise<void> => {
@@ -327,6 +337,34 @@ const applyGrant = async (
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Account cheats
+
+/** Turns on the cheats the patch asks for (for example no daily standing limits) for the account that plays the slot. */
+const applyAccountCheats = async (accountId: string): Promise<void> => {
+    const wanted = (patch?.slot.slot_data.account_cheats ?? []) as string[];
+    const known = new Set<string>(accountCheatBooleans);
+    const cheats = wanted.filter(name => known.has(name));
+    for (const name of wanted) {
+        if (!known.has(name)) {
+            logger.warn(`Archipelago: the patch asks for cheat ${name}, which this server does not have`);
+        }
+    }
+    if (!cheats.length) {
+        return;
+    }
+    const inventory = await getInventory(accountId, undefined);
+    const record = inventory as unknown as Record<string, unknown>;
+    const missing = cheats.filter(name => record[name] !== true);
+    if (missing.length) {
+        for (const name of missing) {
+            record[name] = true;
+        }
+        await inventory.save();
+        logger.info(`Archipelago: turned on ${missing.join(", ")} for the account`);
+    }
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Checks
 
 const reportCheck = async (accountId: Types.ObjectId | string, locationId: number): Promise<void> => {
@@ -382,4 +420,24 @@ export const archipelagoOnQuestCompleted = (questKey: string): void => {
         client?.sendGoal();
         logger.info("Archipelago: goal reached");
     }
+};
+
+/**
+ * Called when the tutorial's starting gear would be handed out (or when the tutorial is skipped). The weapons are not
+ * given, because the multiworld gives the starting loadout; picking them up is a check instead. Returns whether the
+ * gear should be withheld.
+ */
+export const archipelagoOnTutorialGear = (accountId: Types.ObjectId | string): boolean => {
+    if (!archipelagoActive()) {
+        return false;
+    }
+    bindAccount(accountId);
+    for (const [id, location] of Object.entries(patch!.locations)) {
+        if (location.trigger.kind == "tutorial_gear") {
+            reportCheck(accountId, Number(id)).catch((e: unknown) =>
+                logger.error(`Archipelago: failed to report a check: ${(e as Error).message}`)
+            );
+        }
+    }
+    return true;
 };

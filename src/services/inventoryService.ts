@@ -144,6 +144,7 @@ import { BV_LATEST } from "../constants/gameVersions.ts";
 import { Guild } from "../models/guildModel.ts";
 import { handleGuildGoalProgress } from "./guildService.ts";
 import { buildVersionToInt } from "../helpers/versionHelper.ts";
+import { archipelagoActive, archipelagoOnTutorialGear } from "./archipelago/archipelagoService.ts";
 
 type OperatorAntiqueMeta = {
     focusAbility: string;
@@ -280,37 +281,49 @@ export const createInventory = async (
             inventory.MadeStoryModeDecision = true;
             inventory.PlayedParkourTutorial = true;
             const startingGear = await addStartingGear(inventory);
-            await completeQuest(inventory, "/Lotus/Types/Keys/VorsPrize/VorsPrizeQuestKeyChain", BV_LATEST);
-            await completeQuest(inventory, "/Lotus/Types/Keys/ModQuest/ModQuestKeyChain", BV_LATEST);
+            if (archipelagoActive()) {
+                // The multiworld decides what the player has: no free quests, nodes or loadout. The tutorial's
+                // weapon pickups were sent as checks by addStartingGear.
+            } else {
+                await completeQuest(inventory, "/Lotus/Types/Keys/VorsPrize/VorsPrizeQuestKeyChain", BV_LATEST);
+                await completeQuest(inventory, "/Lotus/Types/Keys/ModQuest/ModQuestKeyChain", BV_LATEST);
 
-            loadout.NORMAL.push({
-                s: {
-                    ItemId: new Types.ObjectId(fromOid(startingGear.Suits![0].ItemId))
-                },
-                l: {
-                    ItemId: new Types.ObjectId(fromOid(startingGear.LongGuns![0].ItemId))
-                },
-                p: {
-                    ItemId: new Types.ObjectId(fromOid(startingGear.Pistols![0].ItemId))
-                },
-                m: {
-                    ItemId: new Types.ObjectId(fromOid(startingGear.Melee![0].ItemId))
-                },
-                a: {
-                    ItemId: new Types.ObjectId(fromOid(startingGear.SpecialItems![0].ItemId))
-                }
-            });
-            inventory.CurrentLoadOutIds[0] = loadout.NORMAL[0]._id;
-            await loadout.save();
+                loadout.NORMAL.push({
+                    s: {
+                        ItemId: new Types.ObjectId(fromOid(startingGear.Suits![0].ItemId))
+                    },
+                    l: {
+                        ItemId: new Types.ObjectId(fromOid(startingGear.LongGuns![0].ItemId))
+                    },
+                    p: {
+                        ItemId: new Types.ObjectId(fromOid(startingGear.Pistols![0].ItemId))
+                    },
+                    m: {
+                        ItemId: new Types.ObjectId(fromOid(startingGear.Melee![0].ItemId))
+                    },
+                    a: {
+                        ItemId: new Types.ObjectId(fromOid(startingGear.SpecialItems![0].ItemId))
+                    }
+                });
+                inventory.CurrentLoadOutIds[0] = loadout.NORMAL[0]._id;
+                await loadout.save();
 
-            const completedMissions = ["SolNode27", "SolNode89", "SolNode63", "SolNode85", "SolNode15", "SolNode79"];
+                const completedMissions = [
+                    "SolNode27",
+                    "SolNode89",
+                    "SolNode63",
+                    "SolNode85",
+                    "SolNode15",
+                    "SolNode79"
+                ];
 
-            inventory.Missions.push(
-                ...completedMissions.map(tag => ({
-                    Completes: 1,
-                    Tag: tag
-                }))
-            );
+                inventory.Missions.push(
+                    ...completedMissions.map(tag => ({
+                        Completes: 1,
+                        Tag: tag
+                    }))
+                );
+            }
         }
 
         await inventory.save();
@@ -339,14 +352,19 @@ export const addStartingGear = async (
 
     //TODO: properly merge weapon bin changes it is currently static here
     const inventoryChanges: IInventoryChanges = {};
-    addEquipment(inventory, "LongGuns", LongGuns[0].ItemType, { IsNew: false }, inventoryChanges);
-    addEquipment(inventory, "Pistols", Pistols[0].ItemType, { IsNew: false }, inventoryChanges);
-    if (shouldDoServerQol("tutorialGivesStanceMods", buildVersion)) {
-        combineInventoryChanges(inventoryChanges, await addItem(inventory, Melee[0].ItemType)); // This respects defaultUpgrades
-    } else {
-        addEquipment(inventory, "Melee", Melee[0].ItemType, { IsNew: false }, inventoryChanges);
+    // With Archipelago the weapons and the Warframe are not given here: the multiworld gives the starting loadout, and
+    // picking up the tutorial's weapons is a check.
+    const withholdGear = archipelagoOnTutorialGear(inventory.accountOwnerId);
+    if (!withholdGear) {
+        addEquipment(inventory, "LongGuns", LongGuns[0].ItemType, { IsNew: false }, inventoryChanges);
+        addEquipment(inventory, "Pistols", Pistols[0].ItemType, { IsNew: false }, inventoryChanges);
+        if (shouldDoServerQol("tutorialGivesStanceMods", buildVersion)) {
+            combineInventoryChanges(inventoryChanges, await addItem(inventory, Melee[0].ItemType)); // This respects defaultUpgrades
+        } else {
+            addEquipment(inventory, "Melee", Melee[0].ItemType, { IsNew: false }, inventoryChanges);
+        }
+        await addPowerSuit(inventory, Suits[0].ItemType, { IsNew: false }, buildVersion, inventoryChanges);
     }
-    await addPowerSuit(inventory, Suits[0].ItemType, { IsNew: false }, buildVersion, inventoryChanges);
     addEquipment(
         inventory,
         "DataKnives",
@@ -364,8 +382,10 @@ export const addStartingGear = async (
 
     updateSlots(inventory, eInventorySlot.SUITS, 0, 1);
     updateSlots(inventory, eInventorySlot.WEAPONS, 0, 3);
-    inventoryChanges.SuitBin = { count: 1, platinum: 0, Slots: -1 };
-    inventoryChanges.WeaponBin = { count: 3, platinum: 0, Slots: -3 };
+    if (!withholdGear) {
+        inventoryChanges.SuitBin = { count: 1, platinum: 0, Slots: -1 };
+        inventoryChanges.WeaponBin = { count: 3, platinum: 0, Slots: -3 };
+    }
 
     await addItem(inventory, "/Lotus/Types/Keys/VorsPrize/VorsPrizeQuestKeyChain");
     inventory.ActiveQuest = "/Lotus/Types/Keys/VorsPrize/VorsPrizeQuestKeyChain";

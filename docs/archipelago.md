@@ -39,6 +39,12 @@ account. `locationMessages` sends an inbox message when you find a check.
   things (Warframes, weapons, blueprints, mods, medallions, resources) arrive as an inbox message with attachments,
   and you get them when you open the message. Junction activations, quest access, Orbiter segments and Endo are applied
   directly, with a message as notice.
+- **Tutorial:** the weapons the tutorial hands out (primary, secondary, melee) are not given. Picking them up is a
+  check instead, and the multiworld gives you your starting loadout when you connect. With `skipTutorial` on, the
+  server sends those checks for you when the account is created, and does not hand out the usual free starting
+  gear, quests and cleared nodes.
+- **Account cheats:** the cheats listed as `account_cheats` in the patch (no daily standing or Focus limits, infinite
+  platinum and Regal Aya, no Argon Crystal decay) are turned on for the account that plays the slot.
 - **Junctions:** a junction only counts as completed when its activation item has been received. Playing the junction
   without the item does not unlock the planet.
 - **Goal:** completing the goal quest reports the goal to the room.
