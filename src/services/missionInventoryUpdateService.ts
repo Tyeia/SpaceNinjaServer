@@ -72,6 +72,7 @@ import { addQuestKey, updateQuestKey } from "./questService.ts";
 import { Types } from "mongoose";
 import type { IAffiliationMods, IInventoryChanges } from "../types/purchaseTypes.ts";
 import {
+    eidolonIncursionRewards,
     fromStoreItem,
     isStoreItem,
     getFusionCoreTypeName,
@@ -399,7 +400,7 @@ export const addMissionInventoryUpdates = async (
                 break;
             case "AffiliationChanges":
                 // Update 'Standing' and 'Title'. Associated alignment & limit bin updates are also provided by the client.
-                updateSyndicate(inventory, value);
+                await updateSyndicate(inventory, buildVersion, value);
                 break;
             // Incarnon Challenges
             case "EvolutionProgress": {
@@ -1750,6 +1751,15 @@ export const addMissionRewards = async (
         }
     }
 
+    if (
+        rewardInfo.node == "SolNode228" &&
+        rewardInfo.EncounterEnemyLevel != undefined &&
+        buildVersion < gameToBuildVersionInt["24.4.0"]
+    ) {
+        const rotation = rewardInfo.EncounterEnemyLevel < 20 ? 0 : rewardInfo.EncounterEnemyLevel < 40 ? 1 : 2;
+        await addStanding(inventory, buildVersion, "CetusSyndicate", 200 * 2 ** rotation, AffiliationMods);
+    }
+
     if (rewardInfo.missionType == "MT_DESCENT") {
         inventory.DescentRewards ??= [];
         const entry = inventory.DescentRewards.find(x => x.Category == (isSteelPath ? "DM_COH_HARD" : "DM_COH_NORMAL"));
@@ -2657,6 +2667,18 @@ async function getRandomMissionDrops(
                 }
             }
         });
+
+        if (
+            RewardInfo.node == "SolNode228" &&
+            RewardInfo.EncounterEnemyLevel != undefined &&
+            buildVersion < gameToBuildVersionInt["24.4.0"]
+        ) {
+            const rotation = RewardInfo.EncounterEnemyLevel < 20 ? 0 : RewardInfo.EncounterEnemyLevel < 40 ? 1 : 2;
+            const drop = getRandomRewardByChance(eidolonIncursionRewards[rotation], rng);
+            if (drop) {
+                drops.push({ StoreItem: drop.type, ItemCount: drop.itemCount });
+            }
+        }
 
         // Railjack Abandoned Cache Rewards, Rotation A (Mandatory Objectives)
         if (RewardInfo.POICompletions) {

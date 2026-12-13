@@ -45,6 +45,7 @@ import {
     getKeyChainItems,
     getPowerSuit,
     getSyndicate,
+    getCreditBundle,
     supplementalKeys,
     supplementalRecipes,
     supplementalUpgrades,
@@ -61,7 +62,6 @@ import {
     ExportBoosters,
     ExportBundles,
     ExportChallenges,
-    ExportCreditBundles,
     ExportCustoms,
     ExportDrones,
     ExportEmailItems,
@@ -109,7 +109,7 @@ import {
 } from "./rngService.ts";
 import type { IMessageCreationTemplate } from "./inboxService.ts";
 import { createMessage } from "./inboxService.ts";
-import { getMaxStanding, getMinStanding } from "../helpers/syndicateStandingHelper.ts";
+import { getAbsoluteMinStanding, getMaxStanding, getMinStanding } from "../helpers/syndicateStandingHelper.ts";
 import {
     damageConstructionEvent,
     getCalendarSeason,
@@ -978,8 +978,9 @@ export const addItem = async (
             };
         }
     }
-    if (typeName in ExportCreditBundles) {
-        const creditsTotal = ExportCreditBundles[typeName].credits * quantity;
+    const creditBundle = getCreditBundle(typeName);
+    if (creditBundle) {
+        const creditsTotal = creditBundle.credits * quantity;
         inventory.RegularCredits += creditsTotal;
         return {
             RegularCredits: creditsTotal
@@ -2055,7 +2056,7 @@ const updateStandingLimit = (
 
 export const eStandingSource = {
     Medallion: 0b101, // Effect on daily cap depends on syndicate. Propagates to aligned syndicates.
-    Alignment: 0b010, // Applies & updates daily cap. Does not propagate to aligned syndicates (to avoid infinite recursion).
+    Alignment: 0b000, // Does not apply/update daily cap. Does not propagate to aligned syndicates (to avoid infinite recursion).
     Misc: 0b011 // Applies & updates daily cap. Propagates to aligned syndicates.
 };
 type TStandingSource = (typeof eStandingSource)[keyof typeof eStandingSource];
@@ -2079,15 +2080,19 @@ export const addStanding = async (
     const max = getMaxStanding(syndicateMeta, syndicate.Title ?? 0);
     if (syndicate.Standing + gainedStanding > max) gainedStanding = max - syndicate.Standing;
 
-    if (syndicate.Standing + gainedStanding < -71000) {
-        gainedStanding = -71000 - syndicate.Standing;
-    }
-
-    if ((source == eStandingSource.Medallion && syndicateMeta.medallionsCappedByDailyLimit) || source & 0b010) {
+    if (
+        gainedStanding > 0 &&
+        ((source == eStandingSource.Medallion && syndicateMeta.medallionsCappedByDailyLimit) || source & 0b010)
+    ) {
         if (gainedStanding > getStandingLimit(inventory, syndicateMeta.dailyLimitBin)) {
             gainedStanding = getStandingLimit(inventory, syndicateMeta.dailyLimitBin);
         }
         updateStandingLimit(inventory, syndicateMeta.dailyLimitBin, gainedStanding);
+    }
+
+    const min = getAbsoluteMinStanding(syndicateMeta);
+    if (syndicate.Standing + gainedStanding < min) {
+        gainedStanding = min - syndicate.Standing;
     }
 
     syndicate.Standing += gainedStanding;
@@ -3121,15 +3126,20 @@ export const setBooster = (ItemType: string, expiryTimeSecs: number, inventory: 
     }
 };
 
-export const updateSyndicate = (
+export const updateSyndicate = async (
     inventory: Pick<TInventoryDatabaseDocument, "Affiliations">,
+    buildVersion: number,
     syndicateUpdate: IAffiliationChange[]
-): void => {
+): Promise<void> => {
     for (const affiliation of syndicateUpdate) {
         const syndicate = inventory.Affiliations.find(x => x.Tag == affiliation.Tag);
         if (syndicate !== undefined) {
             syndicate.Standing += affiliation.Standing;
             syndicate.Title = syndicate.Title === undefined ? affiliation.Title : syndicate.Title + affiliation.Title;
+            const syndicateMeta = await getSyndicate(affiliation.Tag, buildVersion);
+            if (syndicateMeta) {
+                syndicate.Standing = Math.max(syndicate.Standing, getAbsoluteMinStanding(syndicateMeta));
+            }
         } else {
             inventory.Affiliations.push({
                 Standing: affiliation.Standing,
