@@ -2408,8 +2408,11 @@ export const getWorldState = (
         FeaturedGuilds: [],
         NodeOverrides: [],
         LibraryInfo: { LastCompletedTargetType: "/Lotus/Types/Game/Library/Targets/Research7Target" },
-        PrimeVaultAvailabilities: [false, false, false, false, false],
-        PrimeTokenAvailability: true,
+        // U44 rejects these as unknown properties
+        ...(buildVersion < gameToBuildVersionInt["44.0.0"] && {
+            PrimeVaultAvailabilities: [false, false, false, false, false],
+            PrimeTokenAvailability: true
+        }),
         PrimeAccessAvailability: { State: "PRIME1" },
         PersistentEnemies: [],
         PVPAlternativeModes: [],
@@ -4549,14 +4552,14 @@ export const getWorldState = (
     }
 
     const season = (["CST_WINTER", "CST_SPRING", "CST_SUMMER", "CST_FALL"] as const)[week % 4];
-    const labConquest = getConquest("CT_LAB", week, null);
-    const hexConquest = getConquest("CT_HEX", week, season);
+    const labConquest = getConquest("CT_LAB", week, null, buildVersion);
+    const hexConquest = getConquest("CT_HEX", week, season, buildVersion);
     if (buildVersion >= gameToBuildVersionInt["40.0.0"]) {
         worldState.Conquests = [labConquest, hexConquest];
         if (isBeforeNextExpectedWorldStateRefresh(timeMs, weekEnd)) {
             const season = (["CST_WINTER", "CST_SPRING", "CST_SUMMER", "CST_FALL"] as const)[(week + 1) % 4];
-            worldState.Conquests.push(getConquest("CT_LAB", week, null));
-            worldState.Conquests.push(getConquest("CT_HEX", week, season));
+            worldState.Conquests.push(getConquest("CT_LAB", week, null, buildVersion));
+            worldState.Conquests.push(getConquest("CT_HEX", week, season, buildVersion));
         }
     }
 
@@ -6207,9 +6210,12 @@ const pushFlashSales = (
             BogoGet: item.BogoGet ?? 0,
             RegularOverride: item.RegularOverride ?? 0,
             PremiumOverride: item.PremiumOverride ?? 0,
-            Featured: item.Featured ?? category != "POPULAR",
-            Popular: item.Popular ?? category == "POPULAR",
-            BannerIndex: item.BannerIndex ?? 10
+            // U44 rejects these as unknown properties
+            ...(buildVersion < gameToBuildVersionInt["44.0.0"] && {
+                Featured: item.Featured ?? category != "POPULAR",
+                Popular: item.Popular ?? category == "POPULAR",
+                BannerIndex: item.BannerIndex ?? 10
+            })
         }))
     );
 
