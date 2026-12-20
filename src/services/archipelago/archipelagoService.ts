@@ -5,6 +5,7 @@ import { Account } from "../../models/loginModel.ts";
 import { addFusionPoints, addMissionComplete, getInventory } from "../inventoryService.ts";
 import { addQuestKey } from "../questService.ts";
 import { createMessage } from "../inboxService.ts";
+import { sendCheckOverlay } from "./overlay.ts";
 import { unlockShipFeature } from "../personalRoomsService.ts";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
 import { accountCheatBooleans } from "../../types/inventoryTypes/inventoryTypes.ts";
@@ -12,7 +13,7 @@ import type { IMission } from "../../types/inventoryTypes/inventoryTypes.ts";
 import { ArchipelagoClient } from "./client.ts";
 import type { IApConnected, IApReceivedItem } from "./client.ts";
 import { applyPatchToConfigFile, findPatchPath, loadPatch } from "./patchFile.ts";
-import type { IApPatch, IApPatchItem, TApGrant } from "./patchFile.ts";
+import type { IApPatch, IApPatchItem, IApPatchLocation, TApGrant } from "./patchFile.ts";
 import { loadState, saveState } from "./state.ts";
 import type { IArchipelagoState } from "./state.ts";
 
@@ -46,9 +47,6 @@ const received: IApReceivedItem[] = [];
 let delivering = false;
 let reconnectAttempt = 0;
 let stopped = false;
-
-const getLocationRewardName = (location: IApPatch["locations"][string]): string =>
-    `${location.item.name} -> ${location.item.player} (${location.item.game})`;
 
 export const archipelagoActive = (): boolean => patch !== undefined && !stopped;
 
@@ -370,21 +368,88 @@ const applyAccountCheats = async (accountId: string): Promise<void> => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Checks
 
-const reportCheck = async (accountId: Types.ObjectId | string, locationId: number): Promise<void> => {
+// What the player is told when a check is found. It is shown on the game's overlay (see overlay.ts) and only falls
+// back to an inbox message when no game client is connected to the server, so a check is never silent.
+const OVERLAY_SPACING_MS = 5000; // the overlay shows one check at a time
+const NOTICE_DELAY_MS = 1500; // lets the end-of-mission screen come up first, and gathers a mission's checks
+
+interface ICheckNotice {
+    accountId: string;
+    locationId: number;
+}
+
+let pendingNotices: ICheckNotice[] = [];
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+export const formatCheckNotice = (location: IApPatchLocation): string =>
+    `${location.name}\n${location.item.name} -> ${location.item.player} (${location.item.game})`;
+
+/**
+ * Tells the player about one found check: on the overlay, or, when no game client is connected to receive it, with
+ * the inbox message that is returned for the caller to send.
+ */
+export const showCheckNotice = (
+    accountId: string,
+    location: IApPatchLocation,
+    showOverlay: (accountId: string, text: string) => number
+): { via: "overlay" } | { via: "inbox"; messages: TMessage[] } => {
+    if (showOverlay(accountId, formatCheckNotice(location)) > 0) {
+        return { via: "overlay" };
+    }
+    const { item } = location;
+    return {
+        via: "inbox",
+        messages: [message(location.name, `You found ${item.name}${item.player ? ` for ${item.player}` : ""}.`)]
+    };
+};
+
+const showNotice = async (notice: ICheckNotice): Promise<void> => {
+    const location = patch?.locations[String(notice.locationId)] as IApPatchLocation | undefined;
+    if (!location) {
+        return;
+    }
+    const result = showCheckNotice(notice.accountId, location, sendCheckOverlay);
+    if (result.via == "overlay") {
+        logger.info(`Archipelago: showed "${location.name}" on the game overlay`);
+    } else {
+        logger.warn(
+            `Archipelago: no game client is connected to the server for the overlay, so "${location.name}" is sent as an inbox message instead`
+        );
+        await createMessage(notice.accountId, result.messages);
+    }
+};
+
+const flushCheckNotices = (): void => {
+    noticeTimer = undefined;
+    const notices = pendingNotices;
+    pendingNotices = [];
+    notices.forEach((notice, index) => {
+        setTimeout(() => {
+            showNotice(notice).catch((e: unknown) =>
+                logger.error(`Archipelago: failed to tell the player about a check: ${(e as Error).message}`)
+            );
+        }, index * OVERLAY_SPACING_MS).unref();
+    });
+};
+
+const queueCheckNotice = (accountId: Types.ObjectId | string, locationId: number): void => {
+    if (config.archipelago?.locationMessages === false) {
+        return;
+    }
+    pendingNotices.push({ accountId: accountId.toString(), locationId });
+    noticeTimer ??= setTimeout(flushCheckNotices, NOTICE_DELAY_MS);
+    noticeTimer.unref();
+};
+
+const reportCheck = (accountId: Types.ObjectId | string, locationId: number): void => {
     if (state.checked.includes(locationId)) {
         return;
     }
     state.checked.push(locationId);
     saveState(state);
     client?.sendLocationChecks([locationId]);
-    const location = patch!.locations[String(locationId)] as IApPatch["locations"][string] | undefined;
-    if (location && config.archipelago?.locationMessages !== false) {
-        const { item } = location;
-        await createMessage(accountId, [
-            message(`${location.name}`, `You found ${item.name}${item.player ? ` for ${item.player}` : ""}.`)
-        ]);
-    }
-    logger.info(`Archipelago: checked ${location?.name ?? locationId}`);
+    queueCheckNotice(accountId, locationId);
+    logger.info(`Archipelago: checked ${patch?.locations[String(locationId)]?.name ?? locationId}`);
 };
 
 /**
@@ -394,30 +459,19 @@ const reportCheck = async (accountId: Types.ObjectId | string, locationId: numbe
 export const archipelagoHandleMission = (
     inventory: Pick<TInventoryDatabaseDocument, "accountOwnerId">,
     mission: IMission
-): { shouldRecordMission: boolean; missionCheckText?: string } => {
+): boolean => {
     if (!archipelagoActive()) {
-        return { shouldRecordMission: true };
+        return true;
     }
     bindAccount(inventory.accountOwnerId);
     if (junctionTags.has(mission.Tag)) {
-        return { shouldRecordMission: state.junctionsGranted.includes(mission.Tag) };
+        return state.junctionsGranted.includes(mission.Tag);
     }
     const locationId = nodeLocations.get(mission.Tag);
     if (locationId !== undefined && mission.Completes > 0 && !mission.Tier) {
-        const location = patch!.locations[String(locationId)];
-        const missionCheckText =
-            !state.checked.includes(locationId) && location
-                ? `${location.name}\n${getLocationRewardName(location)}`
-                : undefined;
-        if (missionCheckText) {
-            logger.debug(`Archipelago: prepared mission-check overlay for ${location.name}`);
-        }
-        reportCheck(inventory.accountOwnerId, locationId).catch((e: unknown) =>
-            logger.error(`Archipelago: failed to report a check: ${(e as Error).message}`)
-        );
-        return { shouldRecordMission: true, missionCheckText };
+        reportCheck(inventory.accountOwnerId, locationId);
     }
-    return { shouldRecordMission: true };
+    return true;
 };
 
 /** Called when a quest is completed. Completing the goal quest finishes the game. */
@@ -446,9 +500,7 @@ export const archipelagoOnTutorialGear = (accountId: Types.ObjectId | string): b
     bindAccount(accountId);
     for (const [id, location] of Object.entries(patch!.locations)) {
         if (location.trigger.kind == "tutorial_gear") {
-            reportCheck(accountId, Number(id)).catch((e: unknown) =>
-                logger.error(`Archipelago: failed to report a check: ${(e as Error).message}`)
-            );
+            reportCheck(accountId, Number(id));
         }
     }
     return true;

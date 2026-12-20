@@ -2,9 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
-import { applyInventoryGrant } from "./archipelagoService.ts";
+import { applyInventoryGrant, formatCheckNotice, showCheckNotice } from "./archipelagoService.ts";
+import { OVERLAY_MESSAGE_PREFIX, overlayMessage } from "./overlay.ts";
 import { applyPatchToConfigFile } from "./patchFile.ts";
-import type { IApPatch } from "./patchFile.ts";
+import type { IApPatch, IApPatchLocation } from "./patchFile.ts";
 import { readZipEntries } from "./zipReader.ts";
 
 // A zip made by Python's zipfile: archipelago.json and slot.json deflated, stored.txt stored.
@@ -138,6 +139,38 @@ export const selfTestArchipelago = (): boolean => {
     const item = applyInventoryGrant(inventory, { kind: "item", type: "/Lotus/Powersuits/Foo" }, "Foo", "y", granted);
     if (item?.[0].att?.[0] != "/Lotus/Powersuits/Foo") {
         return fail("item grant did not attach the item to the message");
+    }
+    // the overlay message must start with the prefix that the overlay script registers, and survive URI encoding
+    const location = {
+        name: "Earth: Lith",
+        trigger: { kind: "node", node: "SolNode1", region: "Earth" },
+        item: { name: "Soma", player: "Alice", game: "OpenWF", classification: 1 }
+    } as IApPatchLocation;
+    const notice = formatCheckNotice(location);
+    if (notice != "Earth: Lith\nSoma -> Alice (OpenWF)") {
+        return fail(`check notice text is ${JSON.stringify(notice)}`);
+    }
+    const json = JSON.stringify(overlayMessage(notice));
+    if (!json.startsWith(OVERLAY_MESSAGE_PREFIX)) {
+        return fail(`overlay message does not start with the registered prefix: ${json}`);
+    }
+    const decoded = decodeURIComponent((JSON.parse(json) as { archipelago_check: string }).archipelago_check);
+    if (decoded != notice) {
+        return fail("overlay message text did not survive encoding");
+    }
+
+    // a found check is shown on the overlay; only without a connected game client does it become an inbox message
+    const sent: string[] = [];
+    const shown = showCheckNotice("acct", location, (accountId, text) => {
+        sent.push(`${accountId}:${text}`);
+        return 1;
+    });
+    if (shown.via != "overlay" || sent.length != 1 || sent[0] != `acct:${notice}`) {
+        return fail("a check with a connected game client was not shown on the overlay");
+    }
+    const fallback = showCheckNotice("acct", location, () => 0);
+    if (fallback.via != "inbox" || fallback.messages[0].sub != "Earth: Lith") {
+        return fail("a check without a connected game client was not turned into an inbox message");
     }
     return true;
 };

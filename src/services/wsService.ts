@@ -213,10 +213,12 @@ const wsOnConnect = (ws: WebSocket, req: http.IncomingMessage): void => {
                     const accountId = account._id.toString();
                     (ws as IWsCustomData).accountId = accountId;
                     (ws as IWsCustomData).realAccountId = accountId;
-                    logger.debug(`got bootstrapper connection for ${accountId}`);
+                    logger.info(`got bootstrapper connection for ${account.DisplayName}`);
                     sendWsBroadcastToWebui({ have_game_ws: true }, accountId);
                 } catch (e) {
-                    /* empty */
+                    // Without this the connection stays flagged as a game client but belongs to no account, so
+                    // nothing (such as the Archipelago overlay) can ever be sent to it.
+                    logger.warn(`bootstrapper websocket could not be authenticated: ${(e as Error).message}`);
                 }
             }
             if (data.logout) {

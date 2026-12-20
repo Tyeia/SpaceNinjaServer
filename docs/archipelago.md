@@ -45,6 +45,10 @@ account. `locationMessages` sends an inbox message when you find a check.
   gear, quests and cleared nodes.
 - **Account cheats:** the cheats listed as `account_cheats` in the patch (no daily standing or Focus limits, infinite
   platinum and Regal Aya, no Argon Crystal decay) are turned on for the account that plays the slot.
+- **Found checks:** when you find a check, the server sends it to the game client's overlay (the script
+  `scripts/archipelago-mission-check-overlay.pluto` shows "location / item -> player (game)"). Only when no game client
+  is connected to the server's websocket is it sent as an inbox message instead, so a check is never silent. Several
+  checks from one mission are shown one after another. `archipelago.locationMessages: false` turns both off.
 - **Junctions:** a junction only counts as completed when its activation item has been received. Playing the junction
   without the item does not unlock the planet.
 - **Goal:** completing the goal quest reports the goal to the room.
@@ -56,3 +60,17 @@ State is kept in `archipelago-state.json` next to the server. Delete it to start
 
 Steel Path nodes, quest reward and quest unlock locations, suppressing vanilla rewards, quest and area gating beyond
 junctions, DeathLink, and the client scripting layer.
+
+## The check overlay, and when it shows nothing
+
+Type `/apchecktest` in the game's chat (the overlay script provides it). The server then sends a test check to the
+overlay exactly the way it sends a real one, and the script says how many game clients received it:
+
+- **0 game clients:** the game's websocket connection is not authenticated on the server, so nothing can reach it.
+  Look in the server log for `got bootstrapper connection for <name>` (connected) or `bootstrapper websocket could
+  not be authenticated` (it tried and failed, with the reason). A real check then arrives as an inbox message.
+- **1 or more, but nothing appears:** the server did its part; the problem is in the overlay script or the game (is the
+  script loaded? does the registered message prefix match `{"archipelago_check":"`?).
+- **The test appears but real checks do not:** look for `Archipelago: checked <location>` and then `showed ... on the
+  game overlay` (or the warning about the inbox) in the server log. If `checked` is missing, the check was not found
+  (it may have been sent before, or the node is not a location).
