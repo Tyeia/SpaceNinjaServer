@@ -63,14 +63,18 @@ junctions, DeathLink, and the client scripting layer.
 
 ## The check overlay, and when it shows nothing
 
-Type `/apchecktest` in the game's chat (the overlay script provides it). The server then sends a test check to the
-overlay exactly the way it sends a real one, and the script says how many game clients received it:
+Type `/apchecktest` in the game's chat (the overlay script provides it). The script asks the server to send a test
+check to the overlay exactly the way a real check is sent, then shows how many game clients the server sent it to:
 
-- **0 game clients:** the game's websocket connection is not authenticated on the server, so nothing can reach it.
-  Look in the server log for `got bootstrapper connection for <name>` (connected) or `bootstrapper websocket could
-  not be authenticated` (it tried and failed, with the reason). A real check then arrives as an inbox message.
-- **1 or more, but nothing appears:** the server did its part; the problem is in the overlay script or the game (is the
-  script loaded? does the registered message prefix match `{"archipelago_check":"`?).
-- **The test appears but real checks do not:** look for `Archipelago: checked <location>` and then `showed ... on the
-  game overlay` (or the warning about the inbox) in the server log. If `checked` is missing, the check was not found
-  (it may have been sent before, or the node is not a location).
+- **"No game WebSocket connected":** the game's websocket connection is not authenticated on the server, so nothing can
+  reach it. Look in the server log for `got bootstrapper connection for <name>` (connected) or `bootstrapper
+  websocket could not be authenticated` (it tried and failed, with the reason). A real check then arrives as an
+  inbox message.
+- **"Sent test check to N game WebSocket(s)", followed by a second overlay reading "WebSocket test location / Test
+  item -> Test player (Test game)":** the whole path works.
+- **"Sent test check to N ..." but the second overlay never appears:** the server did its part. The websocket message
+  does not reach the script's handler: check that the script is loaded and that the prefix it registers is
+  `{"archipelago_check":"`.
+- **The test works but real checks do not appear:** look in the server log for `Archipelago: checked <location>`, and
+  then `showed ... on the game overlay` (or the warning that it was sent as an inbox message). If `checked` is
+  missing, the check was not found (it may have been sent before, or the node is not a location).
