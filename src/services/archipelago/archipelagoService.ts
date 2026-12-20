@@ -47,6 +47,9 @@ let delivering = false;
 let reconnectAttempt = 0;
 let stopped = false;
 
+const getLocationRewardName = (location: IApPatch["locations"][string]): string =>
+    `${location.item.name} -> ${location.item.player} (${location.item.game})`;
+
 export const archipelagoActive = (): boolean => patch !== undefined && !stopped;
 
 /** Runs before the config is loaded: reads the patch file and makes config.json match it. */
@@ -391,21 +394,30 @@ const reportCheck = async (accountId: Types.ObjectId | string, locationId: numbe
 export const archipelagoHandleMission = (
     inventory: Pick<TInventoryDatabaseDocument, "accountOwnerId">,
     mission: IMission
-): boolean => {
+): { shouldRecordMission: boolean; missionCheckText?: string } => {
     if (!archipelagoActive()) {
-        return true;
+        return { shouldRecordMission: true };
     }
     bindAccount(inventory.accountOwnerId);
     if (junctionTags.has(mission.Tag)) {
-        return state.junctionsGranted.includes(mission.Tag);
+        return { shouldRecordMission: state.junctionsGranted.includes(mission.Tag) };
     }
     const locationId = nodeLocations.get(mission.Tag);
     if (locationId !== undefined && mission.Completes > 0 && !mission.Tier) {
+        const location = patch!.locations[String(locationId)];
+        const missionCheckText =
+            !state.checked.includes(locationId) && location
+                ? `${location.name}\n${getLocationRewardName(location)}`
+                : undefined;
+        if (missionCheckText) {
+            logger.debug(`Archipelago: prepared mission-check overlay for ${location.name}`);
+        }
         reportCheck(inventory.accountOwnerId, locationId).catch((e: unknown) =>
             logger.error(`Archipelago: failed to report a check: ${(e as Error).message}`)
         );
+        return { shouldRecordMission: true, missionCheckText };
     }
-    return true;
+    return { shouldRecordMission: true };
 };
 
 /** Called when a quest is completed. Completing the goal quest finishes the game. */

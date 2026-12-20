@@ -15,6 +15,7 @@ import { aggregateSessionsController } from "../controllers/dynamic/aggregateSes
 import { apartmentController } from "../controllers/api/apartmentController.ts";
 import { arcaneCommonController } from "../controllers/api/arcaneCommonController.ts";
 import { archonFusionController } from "../controllers/api/archonFusionController.ts";
+import { archipelagoWsTestController } from "../controllers/api/archipelagoWsTestController.ts";
 import { artifactsController } from "../controllers/api/artifactsController.ts";
 import { artifactTransmutationController } from "../controllers/api/artifactTransmutationController.ts";
 import { asyncMissionAssistController } from "../controllers/api/asyncMissionAssistController.ts";
@@ -214,6 +215,7 @@ apiRouter.get("/addFriendImage.php", addFriendImageGetController) // U17 and bel
 apiRouter.get("/addPendingFriend.php", addPendingFriendGetController); // ~U10 and below
 apiRouter.get("/addToGuild.php", addToGuildGetController); // ~U10
 apiRouter.get("/apartment.php", apartmentController);
+apiRouter.get("/apchecktest.php", archipelagoWsTestController);
 apiRouter.get("/cancelGuildAdvertisement.php", cancelGuildAdvertisementController);
 apiRouter.get("/changeDojoRoot.php", changeDojoRootController);
 apiRouter.get("/changeGuildRank.php", changeGuildRankController);

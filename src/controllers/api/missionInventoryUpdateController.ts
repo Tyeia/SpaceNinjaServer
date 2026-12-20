@@ -20,7 +20,7 @@ import type {
     IMissionInventoryUpdateResponseBackToDryDock,
     IMissionInventoryUpdateResponseRailjackInterstitial
 } from "../../types/missionTypes.ts";
-import { sendWsBroadcastTo } from "../../services/wsService.ts";
+import { sendWsBroadcastTo, sendWsBroadcastToGame } from "../../services/wsService.ts";
 import { generateRewardSeed } from "../../services/rngService.ts";
 import gameToBuildVersionInt from "../../constants/gameToBuildVersionInt.ts";
 import { filterInplace } from "../../helpers/general.ts";
@@ -75,7 +75,12 @@ export const missionInventoryUpdateController: RequestHandler = async (req, res)
     const firstCompletion = missionReport.SortieId
         ? inventory.CompletedSorties.indexOf(missionReport.SortieId) == -1
         : false;
-    const inventoryUpdates = await addMissionInventoryUpdates(account, buildVersion, inventory, missionReport);
+    const { ArchipelagoMissionCheckText, ...inventoryUpdates } = await addMissionInventoryUpdates(
+        account,
+        buildVersion,
+        inventory,
+        missionReport
+    );
 
     if (
         (missionReport.MissionStatus ? missionReport.MissionStatus !== "GS_SUCCESS" : missionReport.MissionFailed) &&
@@ -187,6 +192,16 @@ export const missionInventoryUpdateController: RequestHandler = async (req, res)
         }
     }
 
+    if (ArchipelagoMissionCheckText) {
+        const recipients = sendWsBroadcastToGame(account._id.toString(), {
+            archipelago_check: encodeURIComponent(ArchipelagoMissionCheckText)
+        });
+        if (recipients == 0) {
+            logger.warn("Archipelago: mission-check overlay was not sent; no game WebSocket is connected");
+        } else {
+            logger.debug(`Archipelago: sent mission-check overlay to ${recipients} game WebSocket(s)`);
+        }
+    }
     sendWsBroadcastTo(account._id.toString(), { update_inventory: true });
 };
 

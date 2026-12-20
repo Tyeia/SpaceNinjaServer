@@ -28,3 +28,4 @@ yarn.lock
 /archipelago-state.json
 *.apopenwf
 config.json.bak
+.vscode/

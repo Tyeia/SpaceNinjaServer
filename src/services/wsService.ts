@@ -121,6 +121,7 @@ export interface IWsMsgToClientGame extends IWsMsgToClientCommon {
     sync_inventory?: boolean;
     sync_world_state?: boolean;
     tunables?: ITunables;
+    archipelago_check?: string; // URI-encoded text for the Pluto mission-check overlay.
 }
 
 export type IWsMsgToClient = IWsMsgToClientWebui | IWsMsgToClientGame;
@@ -318,13 +319,16 @@ export const sendWsBroadcastTo = (accountId: string, data: IWsMsgToClient): void
     });
 };
 
-export const sendWsBroadcastToGame = (accountId: string | undefined, data: IWsMsgToClientGame): void => {
+export const sendWsBroadcastToGame = (accountId: string | undefined, data: IWsMsgToClientGame): number => {
     const msg = JSON.stringify(data);
+    let recipients = 0;
     forEachWsClient(client => {
         if (client.isGame && (!accountId || client.accountId == accountId)) {
             client.send(msg);
+            ++recipients;
         }
     });
+    return recipients;
 };
 
 export const sendWsBroadcastEx = (data: IWsMsgToClient, accountId?: string, excludeWsid?: number): void => {

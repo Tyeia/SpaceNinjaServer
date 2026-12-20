@@ -1,0 +1,119 @@
+local MESSAGE_PREFIX = "{\"archipelago_check\":\""
+local TEST_COMMAND = "/apchecktest"
+local DISPLAY_MS = 12000
+local { crypto, http } = require "*"
+
+register_websocket_message_prefix(MESSAGE_PREFIX)
+chat_subscribe_prefix(TEST_COMMAND, true)
+
+local _, screenHeight = owf_overlay_get_size()
+local screenScale = 1
+if type(screenHeight) == "number" and screenHeight > 0 then
+	screenScale = screenHeight / 1080
+end
+local fontSize = math.max(2, math.min(4, math.floor(2 * screenScale + 0.5)))
+local x = math.floor(24 * screenScale)
+local y = math.floor(144 * screenScale)
+local lineHeight = math.floor(22 * fontSize / 2)
+
+local titleId = owf_overlay_add_text(x, y, "", OWF_FONT_SIMPLE8, 90, 253, 123, fontSize)
+local locationId = owf_overlay_add_text(x, y + lineHeight, "", OWF_FONT_SIMPLE8, 255, 255, 255, fontSize)
+local rewardId = owf_overlay_add_text(x, y + lineHeight * 2, "", OWF_FONT_SIMPLE8, 255, 255, 255, fontSize)
+owf_overlay_set_visibility(titleId, false)
+owf_overlay_set_visibility(locationId, false)
+owf_overlay_set_visibility(rewardId, false)
+owf_overlay_update()
+
+local displayGeneration = 0
+
+local function decodeURIComponent(value)
+	return value:gsub("%%(%x%x)", function(hex)
+		return string.char(tonumber(hex, 16))
+	end)
+end
+
+local function showCheck(text, title)
+	local location, reward = text:match("^(.-)\n(.*)$")
+	if not location or not reward then return end
+
+	displayGeneration += 1
+	local generation = displayGeneration
+	owf_overlay_set_text(titleId, title or "Archipelago check")
+	owf_overlay_set_text(locationId, location)
+	owf_overlay_set_text(rewardId, reward)
+	owf_overlay_set_visibility(titleId, true)
+	owf_overlay_set_visibility(locationId, true)
+	owf_overlay_set_visibility(rewardId, true)
+	owf_overlay_update()
+
+	owf_create_thread(function()
+		Sleep(DISPLAY_MS)
+		if displayGeneration == generation then
+			owf_overlay_set_visibility(titleId, false)
+			owf_overlay_set_visibility(locationId, false)
+			owf_overlay_set_visibility(rewardId, false)
+			owf_overlay_update()
+		end
+	end)
+end
+
+local function getMessageText(text)
+	local _, prefixEnd = text:find(MESSAGE_PREFIX, 1, true)
+	if prefixEnd then
+		text = text:sub(prefixEnd + 1)
+	end
+	if text:sub(-2) == string.char(34) .. "}" then
+		text = text:sub(1, -3)
+	end
+	if text:sub(1, 1) == string.char(34) then
+		text = text:sub(2)
+	end
+	return decodeURIComponent(text)
+end
+
+local function requestWebSocketTest()
+	local authQuery = owf_get_auth_query()
+	if not authQuery or authQuery == "" then
+		showCheck("WebSocket test\nNo authenticated server session", "WebSocket test")
+		return
+	end
+
+	local accountId, nonce = authQuery:match("accountId=([%x]+)&nonce=(%d+)")
+	if not accountId or not nonce then
+		showCheck("WebSocket test\nCould not read server authentication", "WebSocket test")
+		return
+	end
+
+	local token = crypto.hmac("sha256", nonce, "accountId=" .. accountId .. "&ct=WS")
+	local url = "http://" .. owf_get_server_host() .. ":" .. tostring(owf_get_http_port())
+		.. "/api/apchecktest.php?accountId=" .. accountId .. "&ct=WS&token=" .. token
+	local response = http.request(url)
+	local recipients = response and tonumber(response:match("^%s*(%d+)"))
+	if not recipients then
+		showCheck("WebSocket test\nServer test request failed", "WebSocket test")
+	elseif recipients == 0 then
+		showCheck("WebSocket test\nNo game WebSocket connected", "WebSocket test")
+	else
+		showCheck("WebSocket test\nSent test check to " .. recipients .. " game WebSocket(s)", "WebSocket test")
+	end
+end
+
+repeat
+	while event := owf_next_event() do
+		if event.type == OWF_EVT_SUBMIT_CHAT_MESSAGE and event.text and event.text:sub(1, #TEST_COMMAND) == TEST_COMMAND then
+			owf_create_thread(requestWebSocketTest)
+		elseif event.type == OWF_EVT_WEBSOCKET_MESSAGE and event.text and event.text:find(MESSAGE_PREFIX, 1, true) then
+			local messageText = getMessageText(event.text)
+			if messageText:find("\n", 1, true) then
+				showCheck(messageText)
+			end
+		end
+	end
+until not pcall(yield)
+
+unregister_websocket_message_prefix(MESSAGE_PREFIX)
+chat_unsubscribe_prefix(TEST_COMMAND)
+owf_overlay_remove(titleId)
+owf_overlay_remove(locationId)
+owf_overlay_remove(rewardId)
+owf_overlay_update()

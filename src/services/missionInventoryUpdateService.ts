@@ -242,6 +242,7 @@ const getRandomRewardByChance = (pool: readonly IReward[], rng?: SRng): IRngResu
 interface MissionInventoryUpdatesReturnType {
     InventoryChanges: IInventoryChanges;
     ProcessedWeeklyMissionChallengeInfos?: IWeeklyMissionChallengeInfo[];
+    ArchipelagoMissionCheckText?: string;
 }
 
 export const addMissionInventoryUpdates = async (
@@ -418,14 +419,19 @@ export const addMissionInventoryUpdates = async (
                 }
                 break;
             }
-            case "Missions":
-                if (archipelagoHandleMission(inventory, value)) {
+            case "Missions": {
+                const archipelagoResult = archipelagoHandleMission(inventory, value);
+                if (archipelagoResult.shouldRecordMission) {
                     addMissionComplete(inventory, value);
                     if (value.Tier) {
                         await ensureUserHasSteelPathRewards(inventory);
                     }
                 }
+                if (archipelagoResult.missionCheckText) {
+                    ret.ArchipelagoMissionCheckText = archipelagoResult.missionCheckText;
+                }
                 break;
+            }
             case "CompletedAlerts":
                 if (value.indexOf("e1i03119f130000000000000") != -1) {
                     addMissionComplete(inventory, { Tag: "SolNode12", Completes: 1 });
