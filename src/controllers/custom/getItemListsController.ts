@@ -4,14 +4,17 @@ import {
     getItemName,
     getNormalizedString,
     getString,
+    getSyndicateSync,
     supplementalItemNames,
     supplementalKeys,
     supplementalRecipes,
     supplementalSuits,
     supplementalUpgrades,
+    syndicateTags,
     U5Modules
 } from "../../services/itemDataService.ts";
 import type { IU5FingerprintUpgrade } from "../../services/itemDataService.ts";
+import { BV_LATEST } from "../../constants/gameVersions.ts";
 import type { TRarity, TRelicQuality } from "warframe-public-export-plus";
 import {
     ExportAbilities,
@@ -33,7 +36,6 @@ import {
     ExportRelics,
     ExportResources,
     ExportSentinels,
-    ExportSyndicates,
     ExportUpgrades,
     ExportWarframes,
     ExportWeapons
@@ -61,7 +63,7 @@ interface ListedItem {
     eligibleForVault?: boolean;
     parentName?: string;
     fits?: { type: string; rarity: TRarity; statAtten?: number }[];
-    upgrades?: IU5FingerprintUpgrade[];
+    upgrades?: IListedU5Upgrade[];
     evolutionWeapon?: true;
     baseEvolutionWeapon?: true;
     permanentEvolutionWeapon?: true;
@@ -71,6 +73,24 @@ interface ListedItem {
     backgroundColour?: string;
     titles?: { level: number; minStanding: number; maxStanding: number }[];
     maxStanding?: number;
+    omegaAttenuation?: number;
+    riven?: {
+        stats: {
+            tag: string;
+            prefix?: string;
+            suffix?: string;
+            label: string;
+            value: number;
+            reverseValueSymbol?: boolean;
+            canBeBuff: boolean;
+            canBeCurse: boolean;
+            isAdvancedTrait?: boolean;
+        }[];
+        compatibleItems: readonly string[];
+        challenges: { type: string; complications: string[] }[];
+    };
+    countRange?: readonly number[];
+    countMultiplier?: number;
 }
 
 interface ItemLists {
@@ -104,9 +124,53 @@ interface ItemLists {
     NightwaveTags: ListedItem[];
     NightwaveChallenges: ListedItem[];
     AdditionalDict: ListedItem[];
+    RivenChallenges: ListedItem[];
     //circuitGameModes: ListedItem[];
     blueprintAndItem: string;
 }
+
+interface IListedU5Upgrade {
+    type: string;
+    name?: string;
+    locKey: string;
+    ranges: Record<Exclude<TRarity, "LEGENDARY">, [number, number]>; // in display units
+    isPercent: boolean;
+}
+
+const u5WebuiUpgradeNames = new Set([
+    "AVATAR_ABILITY_DURATION",
+    "AVATAR_ABILITY_EFFICIENCY",
+    "AVATAR_ABILITY_RANGE",
+    "AVATAR_ABILITY_STRENGTH",
+    "WEAPON_ARMOR_PIERCING_DAMAGE",
+    "WEAPON_MELEE_CHARGE_RATE",
+    "WEAPON_MELEE_HEAVY_DAMAGE",
+    "WEAPON_STUN_CHANCE"
+]);
+
+const toListedU5Upgrade = (
+    upgrade: IU5FingerprintUpgrade,
+    isMelee: boolean,
+    lang: Record<string, string>
+): IListedU5Upgrade => {
+    const locKey = isMelee && upgrade.type == "WEAPON_FIRE_RATE" ? "WEAPON_MELEE_FIRE_RATE" : upgrade.type;
+    const labelKey = "/Lotus/Language/Labels/" + locKey;
+    const isMultiply = upgrade.operation == "MULTIPLY";
+    const isPercent = !!upgrade.displayAsPercent || isMultiply;
+    const toDisplay = ([min, max]: [number, number]): [number, number] =>
+        isPercent ? [min * 100 - (isMultiply ? 100 : 0), max * 100 - (isMultiply ? 100 : 0)] : [min, max];
+    return {
+        type: upgrade.type,
+        name: labelKey in lang && !u5WebuiUpgradeNames.has(locKey) ? getString(labelKey, lang) : undefined,
+        locKey,
+        ranges: {
+            COMMON: toDisplay(upgrade.valueRarity.COMMON),
+            UNCOMMON: toDisplay(upgrade.valueRarity.UNCOMMON),
+            RARE: toDisplay(upgrade.valueRarity.UNCOMMON)
+        },
+        isPercent
+    };
+};
 
 const relicQualitySuffixes: Record<TRelicQuality, string> = {
     VPQ_BRONZE: "",
@@ -154,6 +218,7 @@ const getItemListsController: RequestHandler = (req, response) => {
         NightwaveTags: [],
         NightwaveChallenges: [],
         AdditionalDict: [],
+        RivenChallenges: [],
         /*circuitGameModes: [
             {
                 uniqueName: "Survival",
@@ -257,7 +322,8 @@ const getItemListsController: RequestHandler = (req, response) => {
                     evolutionWeapon:
                         evolutionWeapons.has(uniqueName) || evolutionWeapons.has(item.parentName) ? true : undefined,
                     baseEvolutionWeapon: evolutionWeapons.has(uniqueName) ? true : undefined,
-                    permanentEvolutionWeapon: permanentEvolutionWeapons.has(uniqueName) ? true : undefined
+                    permanentEvolutionWeapon: permanentEvolutionWeapons.has(uniqueName) ? true : undefined,
+                    omegaAttenuation: item.omegaAttenuation
                 };
                 res[item.productCategory].push(listedItem);
 
@@ -401,6 +467,7 @@ const getItemListsController: RequestHandler = (req, response) => {
         }
     }
 
+    const rivenChallenges: Record<string, ListedItem> = {};
     for (const [uniqueName, upgrade] of Object.entries({ ...ExportUpgrades, ...supplementalUpgrades })) {
         const mod: ListedItem = {
             uniqueName,
@@ -417,8 +484,43 @@ const getItemListsController: RequestHandler = (req, response) => {
         if (upgrade.type == "PARAZON") {
             mod.parazon = true;
         }
+        if (uniqueName.startsWith("/Lotus/Upgrades/Mods/Randomized/") && upgrade.upgradeEntries) {
+            mod.riven = {
+                stats: upgrade.upgradeEntries.map(entry => ({
+                    tag: entry.tag,
+                    prefix: entry.prefixTag && getString(entry.prefixTag, lang),
+                    suffix: entry.suffixTag && getString(entry.suffixTag, lang),
+                    label: getString(entry.upgradeValues[0].locTag ?? entry.tag, lang),
+                    value: entry.upgradeValues[0].value,
+                    reverseValueSymbol: entry.upgradeValues[0].reverseValueSymbol,
+                    canBeBuff: entry.canBeBuff,
+                    canBeCurse: entry.canBeCurse,
+                    isAdvancedTrait: entry.isAdvancedTrait
+                })),
+                compatibleItems: upgrade.compatibleItems ?? [],
+                challenges: (upgrade.availableChallenges ?? []).map(challenge => ({
+                    type: challenge.fullName,
+                    complications: challenge.complications.map(x => x.fullName)
+                }))
+            };
+            for (const challenge of upgrade.availableChallenges ?? []) {
+                rivenChallenges[challenge.fullName] = {
+                    uniqueName: challenge.fullName,
+                    name: getString(challenge.description, lang),
+                    countRange: challenge.countRange
+                };
+                for (const complication of challenge.complications) {
+                    rivenChallenges[complication.fullName] = {
+                        uniqueName: complication.fullName,
+                        name: getString(complication.description, lang),
+                        countMultiplier: complication.countMultiplier
+                    };
+                }
+            }
+        }
         res.mods.push(mod);
     }
+    res.RivenChallenges = Object.values(rivenChallenges);
     {
         const uniqueItemTypes = [
             ...new Set(
@@ -493,7 +595,8 @@ const getItemListsController: RequestHandler = (req, response) => {
             res.mods.push(mod);
         }
     }
-    for (const [uniqueName, syndicate] of Object.entries(ExportSyndicates)) {
+    for (const uniqueName of syndicateTags) {
+        const syndicate = getSyndicateSync(uniqueName, BV_LATEST)!;
         res.Syndicates.push({
             uniqueName,
             name: getString(syndicate.name, lang),
@@ -634,7 +737,9 @@ const getItemListsController: RequestHandler = (req, response) => {
                 : getString(getItemName(mod.fits[0].type) || uniqueName, lang),
             fusionLimit: 0,
             fits: mod.fits,
-            upgrades: mod.upgrades,
+            upgrades: mod.upgrades.map(x =>
+                toListedU5Upgrade(x, mod.fits[0].type == "/Lotus/Types/Game/LotusMeleeWeapon", lang)
+            ),
             badReason: "u5mod"
         });
     }
@@ -651,7 +756,8 @@ const getItemListsController: RequestHandler = (req, response) => {
     }
 
     const nightwaveChallenges = new Set<string>();
-    for (const syndicate of Object.values(ExportSyndicates)) {
+    for (const tag of syndicateTags) {
+        const syndicate = getSyndicateSync(tag, BV_LATEST)!;
         for (const uniqueName of [...(syndicate.dailyChallenges ?? []), ...(syndicate.weeklyChallenges ?? [])]) {
             nightwaveChallenges.add(uniqueName);
         }
