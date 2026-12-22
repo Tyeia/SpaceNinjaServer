@@ -122,6 +122,7 @@ export interface IWsMsgToClientGame extends IWsMsgToClientCommon {
     sync_world_state?: boolean;
     tunables?: ITunables;
     archipelago_check?: string; // URI-encoded text for the Pluto mission-check overlay.
+    check_id?: string; // lets the overlay script confirm that it received this check (see /api/apcheckack.php)
 }
 
 export type IWsMsgToClient = IWsMsgToClientWebui | IWsMsgToClientGame;

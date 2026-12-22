@@ -49,6 +49,8 @@ account. `locationMessages` sends an inbox message when you find a check.
   `scripts/archipelago-mission-check-overlay.pluto` shows "location / item -> player (game)"). Only when no game client
   is connected to the server's websocket is it sent as an inbox message instead, so a check is never silent. Several
   checks from one mission are shown one after another. `archipelago.locationMessages: false` turns both off.
+  `archipelago.overlayDelayMs` (default 1500) is how long after the game reports a check the overlay is told, and
+  `archipelago.overlayRepeatMs` (default off) shows each check a second time that long after the first.
 - **Junctions:** a junction only counts as completed when its activation item has been received. Playing the junction
   without the item does not unlock the planet.
 - **Goal:** completing the goal quest reports the goal to the room.
@@ -78,3 +80,17 @@ check to the overlay exactly the way a real check is sent, then shows how many g
 - **The test works but real checks do not appear:** look in the server log for `Archipelago: checked <location>`, and
   then `showed ... on the game overlay` (or the warning that it was sent as an inbox message). If `checked` is
   missing, the check was not found (it may have been sent before, or the node is not a location).
+
+### Telling where a check got lost
+
+The overlay script confirms every check it receives by requesting `/api/apcheckack.php`. For each check the server log
+then shows one of:
+
+- `sent "<location>" to the game overlay (#N)`, then `the overlay script confirmed "<location>" after X ms`: the script
+  got the message. If you still saw nothing, the game was not drawing the overlay at that moment (for example while
+  loading). Try a larger `overlayDelayMs`, or `overlayRepeatMs` to show it a second time.
+- the same, but `confirmed ... only after X ms` as a warning: the script only received the message late, which means
+  the game does not run the script while it is loading.
+- `the overlay script did not confirm "<location>"`: it never got the message. It is not running, or it is an old copy
+  of `scripts/archipelago-mission-check-overlay.pluto` that does not confirm checks yet.
+- `no game client is connected ... sent as an inbox message instead`: no websocket login, see above.

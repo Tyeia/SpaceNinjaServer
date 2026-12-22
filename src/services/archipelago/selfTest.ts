@@ -150,6 +150,10 @@ export const selfTestArchipelago = (): boolean => {
     if (notice != "Earth: Lith\nSoma -> Alice (OpenWF)") {
         return fail(`check notice text is ${JSON.stringify(notice)}`);
     }
+    const withId = JSON.stringify(overlayMessage(notice, 12));
+    if (!withId.startsWith(OVERLAY_MESSAGE_PREFIX) || !withId.endsWith(',"check_id":"12"}')) {
+        return fail(`overlay message with a check id is ${withId}`);
+    }
     const json = JSON.stringify(overlayMessage(notice));
     if (!json.startsWith(OVERLAY_MESSAGE_PREFIX)) {
         return fail(`overlay message does not start with the registered prefix: ${json}`);
