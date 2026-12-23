@@ -45,12 +45,11 @@ account. `locationMessages` sends an inbox message when you find a check.
   gear, quests and cleared nodes.
 - **Account cheats:** the cheats listed as `account_cheats` in the patch (no daily standing or Focus limits, infinite
   platinum and Regal Aya, no Argon Crystal decay) are turned on for the account that plays the slot.
-- **Found checks:** when you find a check, the server sends it to the game client's overlay (the script
-  `scripts/archipelago-mission-check-overlay.pluto` shows "location / item -> player (game)"). Only when no game client
-  is connected to the server's websocket is it sent as an inbox message instead, so a check is never silent. Several
-  checks from one mission are shown one after another. `archipelago.locationMessages: false` turns both off.
-  `archipelago.overlayDelayMs` (default 1500) is how long after the game reports a check the overlay is told, and
-  `archipelago.overlayRepeatMs` (default off) shows each check a second time that long after the first.
+- **Found checks:** when you find a check, it is queued for the game's overlay. The overlay script
+  (`scripts/archipelago-mission-check-overlay.pluto`) asks the server for waiting checks every two seconds and shows
+  "location / item -> player (game)", one check at a time. If the script is not polling, or does not pick a check up
+  within 20 seconds, it is sent as an inbox message instead, so a check is never silent.
+  `archipelago.locationMessages: false` turns both off.
 - **Junctions:** a junction only counts as completed when its activation item has been received. Playing the junction
   without the item does not unlock the planet.
 - **Goal:** completing the goal quest reports the goal to the room.
@@ -65,32 +64,20 @@ junctions, DeathLink, and the client scripting layer.
 
 ## The check overlay, and when it shows nothing
 
-Type `/apchecktest` in the game's chat (the overlay script provides it). The script asks the server to send a test
-check to the overlay exactly the way a real check is sent, then shows how many game clients the server sent it to:
+The server cannot push text to a script: the bootstrapper passes only a few documented websocket messages
+(`sync_inventory`, `sync_world_state`, `tunables`, `ports`) to the game. So the overlay script polls
+`/api/apchecks.php` over HTTP, the same way the `/apchecktest` command already talked to the server. Copy the script into
+the game's scripts folder; an older copy of it will not work with this server.
 
-- **"No game WebSocket connected":** the game's websocket connection is not authenticated on the server, so nothing can
-  reach it. Look in the server log for `got bootstrapper connection for <name>` (connected) or `bootstrapper
-  websocket could not be authenticated` (it tried and failed, with the reason). A real check then arrives as an
-  inbox message.
-- **"Sent test check to N game WebSocket(s)", followed by a second overlay reading "WebSocket test location / Test
-  item -> Test player (Test game)":** the whole path works.
-- **"Sent test check to N ..." but the second overlay never appears:** the server did its part. The websocket message
-  does not reach the script's handler: check that the script is loaded and that the prefix it registers is
-  `{"archipelago_check":"`.
-- **The test works but real checks do not appear:** look in the server log for `Archipelago: checked <location>`, and
-  then `showed ... on the game overlay` (or the warning that it was sent as an inbox message). If `checked` is
-  missing, the check was not found (it may have been sent before, or the node is not a location).
+Type `/apchecktest` in the game's chat. The server queues a test check, and it should appear on the overlay within a
+couple of seconds ("Overlay test location / Test item -> Test player (Test game)"). The server log tells what happens
+to real checks:
 
-### Telling where a check got lost
-
-The overlay script confirms every check it receives by requesting `/api/apcheckack.php`. For each check the server log
-then shows one of:
-
-- `sent "<location>" to the game overlay (#N)`, then `the overlay script confirmed "<location>" after X ms`: the script
-  got the message. If you still saw nothing, the game was not drawing the overlay at that moment (for example while
-  loading). Try a larger `overlayDelayMs`, or `overlayRepeatMs` to show it a second time.
-- the same, but `confirmed ... only after X ms` as a warning: the script only received the message late, which means
-  the game does not run the script while it is loading.
-- `the overlay script did not confirm "<location>"`: it never got the message. It is not running, or it is an old copy
-  of `scripts/archipelago-mission-check-overlay.pluto` that does not confirm checks yet.
-- `no game client is connected ... sent as an inbox message instead`: no websocket login, see above.
+- `the overlay script for <name> started polling`, then `queued "<location>" for the game overlay (#N)`, then `gave 1
+  check(s) to the overlay script`: the server did its part. If nothing was drawn, the script or the overlay is the
+  problem (for example the game was loading and not running scripts, or the overlay is not drawn on that screen).
+- `queued ...` but no `gave ... to the overlay script`, followed after 20 s by `never picked up notice #N`: the script
+  is not polling. Check that it is loaded and is the current copy.
+- `the game's overlay script is not polling the server, so ... is sent as an inbox message`: the script has not polled in
+  the last 10 seconds, so the check went to the inbox right away.
+- no `queued` line at all: the check was not found (it may have been sent before, or the node is not a location).

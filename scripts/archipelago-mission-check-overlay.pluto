@@ -1,9 +1,13 @@
-local MESSAGE_PREFIX = "{\"archipelago_check\":\""
+-- Shows the Archipelago checks you find on the game's overlay.
+--
+-- The server cannot push to scripts (the bootstrapper passes only a few documented websocket messages to the game), so
+-- this script asks the server for waiting checks every POLL_MS (GET /api/apchecks.php) and shows them one after the
+-- other. Type /apchecktest in chat to queue a test check; it should appear within a couple of seconds.
 local TEST_COMMAND = "/apchecktest"
-local DISPLAY_MS = 12000
+local DISPLAY_MS = 8000
+local POLL_MS = 2000
 local { crypto, http } = require "*"
 
-register_websocket_message_prefix(MESSAGE_PREFIX)
 chat_subscribe_prefix(TEST_COMMAND, true)
 
 local _, screenHeight = owf_overlay_get_size()
@@ -24,103 +28,101 @@ owf_overlay_set_visibility(locationId, false)
 owf_overlay_set_visibility(rewardId, false)
 owf_overlay_update()
 
-local displayGeneration = 0
+local running = true
+local displayQueue = {}
+local displaying = false
 
 local function decodeURIComponent(value)
-	return value:gsub("%%(%x%x)", function(hex)
+	return (value:gsub("%%(%x%x)", function(hex)
 		return string.char(tonumber(hex, 16))
+	end))
+end
+
+local function setVisible(visible)
+	owf_overlay_set_visibility(titleId, visible)
+	owf_overlay_set_visibility(locationId, visible)
+	owf_overlay_set_visibility(rewardId, visible)
+	owf_overlay_update()
+end
+
+-- Shows the queued checks one at a time, DISPLAY_MS each.
+local function displayNext()
+	if displaying then return end
+	displaying = true
+	owf_create_thread(function()
+		while running and #displayQueue > 0 do
+			local item = table.remove(displayQueue, 1)
+			owf_overlay_set_text(titleId, item.title)
+			owf_overlay_set_text(locationId, item.location)
+			owf_overlay_set_text(rewardId, item.reward)
+			setVisible(true)
+			Sleep(DISPLAY_MS)
+		end
+		setVisible(false)
+		displaying = false
 	end)
 end
 
-local function showCheck(text, title)
+local function enqueueCheck(text, title)
 	local location, reward = text:match("^(.-)\n(.*)$")
 	if not location or not reward then return end
-
-	displayGeneration += 1
-	local generation = displayGeneration
-	owf_overlay_set_text(titleId, title or "Archipelago check")
-	owf_overlay_set_text(locationId, location)
-	owf_overlay_set_text(rewardId, reward)
-	owf_overlay_set_visibility(titleId, true)
-	owf_overlay_set_visibility(locationId, true)
-	owf_overlay_set_visibility(rewardId, true)
-	owf_overlay_update()
-
-	owf_create_thread(function()
-		Sleep(DISPLAY_MS)
-		if displayGeneration == generation then
-			owf_overlay_set_visibility(titleId, false)
-			owf_overlay_set_visibility(locationId, false)
-			owf_overlay_set_visibility(rewardId, false)
-			owf_overlay_update()
-		end
-	end)
+	table.insert(displayQueue, { title = title or "Archipelago check", location = location, reward = reward })
+	displayNext()
 end
 
-local function getMessageText(text)
-	local _, prefixEnd = text:find(MESSAGE_PREFIX, 1, true)
-	if not prefixEnd then return nil end
-	-- the text is URI-encoded, so it holds no quote characters: it ends at the next one
-	local encoded = text:sub(prefixEnd + 1):match("^([^\"]*)")
-	return encoded and decodeURIComponent(encoded)
-end
-
--- Tells the server that this check reached the script (the server logs it, and warns when it never happens).
-local function confirmCheck(checkId)
+local function serverUrl(path)
 	local authQuery = owf_get_auth_query()
-	if not authQuery or authQuery == "" then return end
+	if not authQuery or authQuery == "" then return nil end
 	local accountId, nonce = authQuery:match("accountId=([%x]+)&nonce=(%d+)")
-	if not accountId or not nonce then return end
+	if not accountId or not nonce then return nil end
 	local token = crypto.hmac("sha256", nonce, "accountId=" .. accountId .. "&ct=WS")
-	http.request("http://" .. owf_get_server_host() .. ":" .. tostring(owf_get_http_port())
-		.. "/api/apcheckack.php?accountId=" .. accountId .. "&ct=WS&token=" .. token .. "&id=" .. checkId)
+	return "http://" .. owf_get_server_host() .. ":" .. tostring(owf_get_http_port())
+		.. path .. "?accountId=" .. accountId .. "&ct=WS&token=" .. token
 end
 
-local function requestWebSocketTest()
-	local authQuery = owf_get_auth_query()
-	if not authQuery or authQuery == "" then
-		showCheck("WebSocket test\nNo authenticated server session", "WebSocket test")
-		return
-	end
-
-	local accountId, nonce = authQuery:match("accountId=([%x]+)&nonce=(%d+)")
-	if not accountId or not nonce then
-		showCheck("WebSocket test\nCould not read server authentication", "WebSocket test")
-		return
-	end
-
-	local token = crypto.hmac("sha256", nonce, "accountId=" .. accountId .. "&ct=WS")
-	local url = "http://" .. owf_get_server_host() .. ":" .. tostring(owf_get_http_port())
-		.. "/api/apchecktest.php?accountId=" .. accountId .. "&ct=WS&token=" .. token
+-- The answer is one check per line: "id<TAB>URI-encoded text". Empty when nothing is waiting.
+local function pollChecks()
+	local url = serverUrl("/api/apchecks.php")
+	if not url then return end
 	local response = http.request(url)
-	local recipients = response and tonumber(response:match("^%s*(%d+)"))
-	if not recipients then
-		showCheck("WebSocket test\nServer test request failed", "WebSocket test")
-	elseif recipients == 0 then
-		showCheck("WebSocket test\nNo game WebSocket connected", "WebSocket test")
-	else
-		showCheck("WebSocket test\nSent test check to " .. recipients .. " game WebSocket(s)", "WebSocket test")
+	if type(response) ~= "string" or response == "" then return end
+	for line in response:gmatch("[^\n]+") do
+		local _, encoded = line:match("^(%d+)\t(.*)$")
+		if encoded then
+			enqueueCheck(decodeURIComponent(encoded))
+		end
 	end
 end
+
+local function requestTest()
+	local url = serverUrl("/api/apchecktest.php")
+	if not url then
+		enqueueCheck("Overlay test\nNo authenticated server session", "Overlay test")
+		return
+	end
+	local response = http.request(url)
+	if type(response) ~= "string" or not response:match("^%s*%d+") then
+		enqueueCheck("Overlay test\nThe server did not answer the test request", "Overlay test")
+	end
+	-- otherwise the test check comes back through the next poll, like a real one
+end
+
+owf_create_thread(function()
+	while running do
+		pcall(pollChecks)
+		Sleep(POLL_MS)
+	end
+end)
 
 repeat
 	while event := owf_next_event() do
 		if event.type == OWF_EVT_SUBMIT_CHAT_MESSAGE and event.text and event.text:sub(1, #TEST_COMMAND) == TEST_COMMAND then
-			owf_create_thread(requestWebSocketTest)
-		elseif event.type == OWF_EVT_WEBSOCKET_MESSAGE and event.text and event.text:find(MESSAGE_PREFIX, 1, true) then
-			local messageText = getMessageText(event.text)
-			if messageText and messageText:find("\n", 1, true) then
-				showCheck(messageText)
-				local checkId = event.text:match('"check_id":"(%d+)"')
-				if checkId then
-					owf_create_thread(function() confirmCheck(checkId) end)
-				end
-			end
+			owf_create_thread(requestTest)
 		end
 	end
 until not pcall(yield)
 
-unregister_websocket_message_prefix(MESSAGE_PREFIX)
+running = false
 chat_unsubscribe_prefix(TEST_COMMAND)
 owf_overlay_remove(titleId)
 owf_overlay_remove(locationId)

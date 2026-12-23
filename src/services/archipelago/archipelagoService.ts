@@ -5,7 +5,12 @@ import { Account } from "../../models/loginModel.ts";
 import { addFusionPoints, addMissionComplete, getInventory } from "../inventoryService.ts";
 import { addQuestKey } from "../questService.ts";
 import { createMessage } from "../inboxService.ts";
-import { sendCheckOverlay } from "./overlay.ts";
+import {
+    isOverlayPolling,
+    OVERLAY_FALLBACK_MS,
+    queueOverlayNotice,
+    takeExpiredOverlayNotices
+} from "./overlayQueue.ts";
 import { unlockShipFeature } from "../personalRoomsService.ts";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
 import { accountCheatBooleans } from "../../types/inventoryTypes/inventoryTypes.ts";
@@ -14,6 +19,7 @@ import { ArchipelagoClient } from "./client.ts";
 import type { IApConnected, IApReceivedItem } from "./client.ts";
 import { applyPatchToConfigFile, findPatchPath, loadPatch } from "./patchFile.ts";
 import type { IApPatch, IApPatchItem, IApPatchLocation, TApGrant } from "./patchFile.ts";
+import type { IOverlayMessage } from "./overlayQueue.ts";
 import { loadState, saveState } from "./state.ts";
 import type { IArchipelagoState } from "./state.ts";
 
@@ -98,6 +104,7 @@ export const startArchipelago = (): void => {
     }
 
     setInterval(() => void deliverPending(), RETRY_DELIVERY_MS).unref();
+    setInterval(mailExpiredNotices, 5000).unref();
     if (state.accountId) {
         void applyAccountCheats(state.accountId).catch(logCheatError);
     }
@@ -368,115 +375,53 @@ const applyAccountCheats = async (accountId: string): Promise<void> => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Checks
 
-// What the player is told when a check is found. It is shown on the game's overlay (see overlay.ts) and only falls
-// back to an inbox message when no game client is connected to the server, so a check is never silent.
-const OVERLAY_SPACING_MS = 5000; // the overlay shows one check at a time
-const DEFAULT_NOTICE_DELAY_MS = 1500; // lets the end-of-mission screen come up first, and gathers a mission's checks
-const ACK_WARNING_MS = 8000; // how long to wait for the overlay script to confirm a check before saying so
-const SLOW_ACK_MS = 4000; // a confirmation later than this means the script only got the message late
-
-interface ICheckNotice {
-    accountId: string;
-    locationId: number;
-}
-
-let pendingNotices: ICheckNotice[] = [];
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+// What the player is told when a check is found: on the game's overlay (the overlay script polls for it, see
+// overlayQueue.ts), or by inbox message when the script is not running or never picks it up, so a check is never
+// silent.
 
 export const formatCheckNotice = (location: IApPatchLocation): string =>
     `${location.name}\n${location.item.name} -> ${location.item.player} (${location.item.game})`;
 
-/**
- * Tells the player about one found check: on the overlay, or, when no game client is connected to receive it, with
- * the inbox message that is returned for the caller to send.
- */
-export const showCheckNotice = (
-    accountId: string,
+/** How a found check reaches the player. */
+export const planCheckNotice = (
     location: IApPatchLocation,
-    showOverlay: (accountId: string, text: string) => number
-): { via: "overlay" } | { via: "inbox"; messages: TMessage[] } => {
-    if (showOverlay(accountId, formatCheckNotice(location)) > 0) {
-        return { via: "overlay" };
-    }
+    overlayPolling: boolean
+): { via: "overlay" | "inbox"; text: string; fallback: IOverlayMessage } => {
     const { item } = location;
     return {
-        via: "inbox",
-        messages: [message(location.name, `You found ${item.name}${item.player ? ` for ${item.player}` : ""}.`)]
+        via: overlayPolling ? "overlay" : "inbox",
+        text: formatCheckNotice(location),
+        fallback: { sub: location.name, msg: `You found ${item.name}${item.player ? ` for ${item.player}` : ""}.` }
     };
 };
 
-const awaitingConfirmation = new Map<number, { sentAt: number; name: string; timer: ReturnType<typeof setTimeout> }>();
-let nextCheckId = 1;
-
-/** Called when the overlay script confirms it received check `id` (GET /api/apcheckack.php). */
-export const archipelagoOverlayConfirmed = (id: number): void => {
-    const waiting = awaitingConfirmation.get(id);
-    if (!waiting) {
+const showCheckNotice = async (accountId: string, locationId: number): Promise<void> => {
+    const location = patch?.locations[String(locationId)] as IApPatchLocation | undefined;
+    if (!location || config.archipelago?.locationMessages === false) {
         return;
     }
-    clearTimeout(waiting.timer);
-    awaitingConfirmation.delete(id);
-    const took = Date.now() - waiting.sentAt;
-    if (took > SLOW_ACK_MS) {
-        logger.warn(
-            `Archipelago: the overlay script confirmed "${waiting.name}" only after ${took} ms, so it got the message late (the game is probably loading and does not run the script meanwhile)`
-        );
-    } else {
-        logger.info(`Archipelago: the overlay script confirmed "${waiting.name}" after ${took} ms`);
-    }
-};
-
-const showNotice = async (notice: ICheckNotice): Promise<void> => {
-    const location = patch?.locations[String(notice.locationId)] as IApPatchLocation | undefined;
-    if (!location) {
-        return;
-    }
-    const checkId = nextCheckId++;
-    const result = showCheckNotice(notice.accountId, location, (accountId, text) =>
-        sendCheckOverlay(accountId, text, checkId)
-    );
-    if (result.via == "overlay") {
-        logger.info(`Archipelago: sent "${location.name}" to the game overlay (#${checkId})`);
-        const timer = setTimeout(() => {
-            awaitingConfirmation.delete(checkId);
-            logger.warn(
-                `Archipelago: the overlay script did not confirm "${location.name}" (#${checkId}) within ${ACK_WARNING_MS / 1000} s: it is not running, not receiving websocket messages, or has not been updated to confirm them`
-            );
-        }, ACK_WARNING_MS);
-        timer.unref();
-        awaitingConfirmation.set(checkId, { sentAt: Date.now(), name: location.name, timer });
-        const repeat = config.archipelago?.overlayRepeatMs;
-        if (repeat && repeat > 0) {
-            setTimeout(() => sendCheckOverlay(notice.accountId, formatCheckNotice(location)), repeat).unref();
-        }
+    const plan = planCheckNotice(location, isOverlayPolling(accountId));
+    if (plan.via == "overlay") {
+        const notice = queueOverlayNotice(accountId, plan.text, plan.fallback);
+        logger.info(`Archipelago: queued "${location.name}" for the game overlay (#${notice.id})`);
     } else {
         logger.warn(
-            `Archipelago: no game client is connected to the server for the overlay, so "${location.name}" is sent as an inbox message instead`
+            `Archipelago: the game's overlay script is not polling the server, so "${location.name}" is sent as an inbox message instead`
         );
-        await createMessage(notice.accountId, result.messages);
+        await createMessage(accountId, [message(plan.fallback.sub, plan.fallback.msg)]);
     }
 };
 
-const flushCheckNotices = (): void => {
-    noticeTimer = undefined;
-    const notices = pendingNotices;
-    pendingNotices = [];
-    notices.forEach((notice, index) => {
-        setTimeout(() => {
-            showNotice(notice).catch((e: unknown) =>
-                logger.error(`Archipelago: failed to tell the player about a check: ${(e as Error).message}`)
-            );
-        }, index * OVERLAY_SPACING_MS).unref();
-    });
-};
-
-const queueCheckNotice = (accountId: Types.ObjectId | string, locationId: number): void => {
-    if (config.archipelago?.locationMessages === false) {
-        return;
+/** Mails the notices that the overlay script did not pick up in time. */
+const mailExpiredNotices = (): void => {
+    for (const notice of takeExpiredOverlayNotices(OVERLAY_FALLBACK_MS)) {
+        logger.warn(
+            `Archipelago: the overlay script never picked up notice #${notice.id}; sending it as an inbox message`
+        );
+        createMessage(notice.accountId, [message(notice.fallback.sub, notice.fallback.msg)]).catch((e: unknown) =>
+            logger.error(`Archipelago: failed to mail an overlay notice: ${(e as Error).message}`)
+        );
     }
-    pendingNotices.push({ accountId: accountId.toString(), locationId });
-    noticeTimer ??= setTimeout(flushCheckNotices, config.archipelago?.overlayDelayMs ?? DEFAULT_NOTICE_DELAY_MS);
-    noticeTimer.unref();
 };
 
 const reportCheck = (accountId: Types.ObjectId | string, locationId: number): void => {
@@ -486,7 +431,9 @@ const reportCheck = (accountId: Types.ObjectId | string, locationId: number): vo
     state.checked.push(locationId);
     saveState(state);
     client?.sendLocationChecks([locationId]);
-    queueCheckNotice(accountId, locationId);
+    showCheckNotice(accountId.toString(), locationId).catch((e: unknown) =>
+        logger.error(`Archipelago: failed to tell the player about a check: ${(e as Error).message}`)
+    );
     logger.info(`Archipelago: checked ${patch?.locations[String(locationId)]?.name ?? locationId}`);
 };
 

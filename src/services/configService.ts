@@ -44,8 +44,6 @@ export interface IArchipelagoConfig {
     password?: string;
     account?: string; // email or display name of the account that plays this slot (default: the only account)
     locationMessages?: boolean; // tell the player when a check is found, on the overlay or else by inbox message (default: true)
-    overlayDelayMs?: number; // how long after the game reports a check the overlay is told (default: 1500)
-    overlayRepeatMs?: number; // show each check on the overlay a second time this long after the first (default: off)
 }
 
 export interface IConfig {

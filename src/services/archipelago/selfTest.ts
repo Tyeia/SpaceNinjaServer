@@ -2,8 +2,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
-import { applyInventoryGrant, formatCheckNotice, showCheckNotice } from "./archipelagoService.ts";
-import { OVERLAY_MESSAGE_PREFIX, overlayMessage } from "./overlay.ts";
+import { applyInventoryGrant, formatCheckNotice, planCheckNotice } from "./archipelagoService.ts";
+import {
+    formatOverlayResponse,
+    isOverlayPolling,
+    OVERLAY_FALLBACK_MS,
+    OVERLAY_POLL_TIMEOUT_MS,
+    queueOverlayNotice,
+    takeExpiredOverlayNotices,
+    takeOverlayNotices
+} from "./overlayQueue.ts";
 import { applyPatchToConfigFile } from "./patchFile.ts";
 import type { IApPatch, IApPatchLocation } from "./patchFile.ts";
 import { readZipEntries } from "./zipReader.ts";
@@ -150,31 +158,40 @@ export const selfTestArchipelago = (): boolean => {
     if (notice != "Earth: Lith\nSoma -> Alice (OpenWF)") {
         return fail(`check notice text is ${JSON.stringify(notice)}`);
     }
-    const withId = JSON.stringify(overlayMessage(notice, 12));
-    if (!withId.startsWith(OVERLAY_MESSAGE_PREFIX) || !withId.endsWith(',"check_id":"12"}')) {
-        return fail(`overlay message with a check id is ${withId}`);
+    // the overlay queue: the script polls, a poll empties the queue, and an unpicked notice expires
+    const fallback = { sub: "x", msg: "y" };
+    const t0 = 1_000_000;
+    if (isOverlayPolling("a1", t0)) {
+        return fail("the overlay counted as polling before it ever polled");
     }
-    const json = JSON.stringify(overlayMessage(notice));
-    if (!json.startsWith(OVERLAY_MESSAGE_PREFIX)) {
-        return fail(`overlay message does not start with the registered prefix: ${json}`);
+    queueOverlayNotice("a1", notice, fallback, t0);
+    queueOverlayNotice("a1", "Second\nthing", fallback, t0 + 1);
+    queueOverlayNotice("a2", "Other\naccount", fallback, t0);
+    const taken = takeOverlayNotices("a1", t0 + 100);
+    if (taken.length != 2 || takeOverlayNotices("a1", t0 + 200).length != 0) {
+        return fail("polling did not hand over exactly the queued notices once");
     }
-    const decoded = decodeURIComponent((JSON.parse(json) as { archipelago_check: string }).archipelago_check);
-    if (decoded != notice) {
-        return fail("overlay message text did not survive encoding");
+    if (
+        !isOverlayPolling("a1", t0 + OVERLAY_POLL_TIMEOUT_MS) ||
+        isOverlayPolling("a1", t0 + OVERLAY_POLL_TIMEOUT_MS + 1000)
+    ) {
+        return fail("the poll timeout is wrong");
+    }
+    const lines = formatOverlayResponse(taken).split("\n");
+    const [firstId, firstText] = lines[0].split("\t");
+    if (lines.length != 2 || decodeURIComponent(firstText) != notice || Number.isNaN(Number(firstId))) {
+        return fail(`overlay poll response is ${JSON.stringify(lines)}`);
+    }
+    const expired = takeExpiredOverlayNotices(OVERLAY_FALLBACK_MS, t0 + OVERLAY_FALLBACK_MS + 1);
+    if (expired.length != 1 || expired[0].accountId != "a2" || takeOverlayNotices("a2", t0).length != 0) {
+        return fail("an unpicked notice did not expire");
     }
 
-    // a found check is shown on the overlay; only without a connected game client does it become an inbox message
-    const sent: string[] = [];
-    const shown = showCheckNotice("acct", location, (accountId, text) => {
-        sent.push(`${accountId}:${text}`);
-        return 1;
-    });
-    if (shown.via != "overlay" || sent.length != 1 || sent[0] != `acct:${notice}`) {
-        return fail("a check with a connected game client was not shown on the overlay");
-    }
-    const fallback = showCheckNotice("acct", location, () => 0);
-    if (fallback.via != "inbox" || fallback.messages[0].sub != "Earth: Lith") {
-        return fail("a check without a connected game client was not turned into an inbox message");
+    // a found check goes to the overlay while the script polls, and to the inbox otherwise
+    const onOverlay = planCheckNotice(location, true);
+    const byMail = planCheckNotice(location, false);
+    if (onOverlay.via != "overlay" || byMail.via != "inbox" || byMail.fallback.sub != "Earth: Lith") {
+        return fail("a found check was not routed to the overlay or the inbox correctly");
     }
     return true;
 };
