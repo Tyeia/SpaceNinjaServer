@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
-import { applyInventoryGrant } from "./archipelagoService.ts";
+import { applyInventoryGrant, isOwnedStartingGear } from "./archipelagoService.ts";
 import { applyPatchToConfigFile } from "./patchFile.ts";
 import type { IApPatch } from "./patchFile.ts";
 import { readZipEntries } from "./zipReader.ts";
@@ -138,6 +138,20 @@ export const selfTestArchipelago = (): boolean => {
     const item = applyInventoryGrant(inventory, { kind: "item", type: "/Lotus/Powersuits/Foo" }, "Foo", "y", granted);
     if (item?.[0].att?.[0] != "/Lotus/Powersuits/Foo") {
         return fail("item grant did not attach the item to the message");
+    }
+    // start inventory that the account already has is not given twice
+    const owner = {
+        Suits: [{ ItemType: "/Lotus/Powersuits/Foo" }],
+        LongGuns: []
+    } as unknown as TInventoryDatabaseDocument;
+    const frame = { kind: "item", type: "/Lotus/Powersuits/Foo", category: "Warframe" } as const;
+    const rifle = { kind: "item", type: "/Lotus/Weapons/Foo", category: "LongGuns" } as const;
+    if (
+        !isOwnedStartingGear(owner, frame, -2) ||
+        isOwnedStartingGear(owner, frame, 7000001) || // the same frame found during play is a real item
+        isOwnedStartingGear(owner, rifle, -2)
+    ) {
+        return fail("starting gear duplicate check is wrong");
     }
     return true;
 };

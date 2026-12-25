@@ -246,6 +246,29 @@ const deliverPending = async (): Promise<void> => {
     }
 };
 
+// The server lists a slot's start inventory with this location.
+const START_INVENTORY_LOCATION = -2;
+
+const GEAR_BINS = { Warframe: "Suits", LongGuns: "LongGuns", Pistols: "Pistols", Melee: "Melee" } as const;
+
+/**
+ * The starting loadout is already in a new account's inventory (the patch puts it in inventoryDefaults), and the
+ * multiworld sends it again as start inventory. Returns whether this item is such a second copy.
+ */
+export const isOwnedStartingGear = (
+    inventory: TInventoryDatabaseDocument,
+    grant: TApGrant,
+    location: number
+): boolean => {
+    if (location != START_INVENTORY_LOCATION || grant.kind != "item") {
+        return false;
+    }
+    const bin = GEAR_BINS[grant.category as keyof typeof GEAR_BINS] as
+        | (typeof GEAR_BINS)[keyof typeof GEAR_BINS]
+        | undefined;
+    return bin !== undefined && inventory[bin].some(equipment => equipment.ItemType == grant.type);
+};
+
 const applyItem = async (accountId: string, entry: IApReceivedItem): Promise<void> => {
     const spec = patch!.items[String(entry.item)] as IApPatchItem | undefined;
     if (!spec) {
@@ -255,6 +278,10 @@ const applyItem = async (accountId: string, entry: IApReceivedItem): Promise<voi
     const sender = client?.playerName(entry.player) ?? `Player ${entry.player}`;
     const note = entry.player == (patch!.slot.player as number) ? "Found by you" : `From ${sender}`;
     const inventory = await getInventory(accountId, undefined);
+    if (isOwnedStartingGear(inventory, spec.grant, entry.location)) {
+        logger.debug(`Archipelago: ${spec.name} is already part of the starting loadout`);
+        return;
+    }
     const messages = await applyGrant(inventory, spec.grant, spec.name, note, state.junctionsGranted);
     await inventory.save();
     if (messages.length) {
