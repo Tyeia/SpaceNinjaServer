@@ -144,7 +144,11 @@ import { BV_LATEST } from "../constants/gameVersions.ts";
 import { Guild } from "../models/guildModel.ts";
 import { handleGuildGoalProgress } from "./guildService.ts";
 import { buildVersionToInt } from "../helpers/versionHelper.ts";
-import { archipelagoActive, archipelagoOnTutorialGear } from "./archipelago/archipelagoService.ts";
+import {
+    archipelagoActive,
+    archipelagoOnTutorialGear,
+    archipelagoWithholdsQuestItem
+} from "./archipelago/archipelagoService.ts";
 
 type OperatorAntiqueMeta = {
     focusAbility: string;
@@ -3166,7 +3170,9 @@ export const addKeyChainItems = async (
         `adding key chain items ${keyChainItems.join()} for ${keyChainData.KeyChain} at stage ${keyChainData.ChainStage}`
     );
 
-    const nonStoreItems = keyChainItems.map(item => fromStoreItem(item));
+    const nonStoreItems = keyChainItems
+        .map(item => fromStoreItem(item))
+        .filter(item => !archipelagoWithholdsQuestItem(keyChainData.KeyChain, item));
 
     const inventoryChanges: IInventoryChanges = {};
 
