@@ -129,7 +129,7 @@ import { corpusDeathSquadInfo, grineerDeathSquadInfo } from "./invasionService.t
 import { libraryTargetToAvatar } from "../constants/synthesis.ts";
 import { buildVersionToInt, wikiDateToBuildVersionInt } from "../helpers/versionHelper.ts";
 import baro from "../constants/baro.ts";
-import { archipelagoHandleMission } from "./archipelago/archipelagoService.ts";
+import { archipelagoHandleMission, archipelagoNodeReward } from "./archipelago/archipelagoService.ts";
 
 const getRotations = async (
     rewardInfo: IRewardInfo,
@@ -1385,6 +1385,10 @@ export const addMissionRewards = async (
         isSteelPath
     );
     logger.debug("random mission drops:", MissionRewards);
+    const archipelagoReward = archipelagoNodeReward(inventory, missions);
+    if (archipelagoReward) {
+        MissionRewards.push({ StoreItem: archipelagoReward, ItemCount: 1 });
+    }
     const inventoryChanges: IInventoryChanges = {};
 
     if (rewardInfo.ActiveKuvaKey) {

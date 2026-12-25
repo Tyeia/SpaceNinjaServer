@@ -408,6 +408,28 @@ export const archipelagoHandleMission = (
     return true;
 };
 
+/**
+ * The item to show on the end-of-mission screen for a node's check, as a store item path. Given once: not again while
+ * the inventory holds it.
+ */
+export const archipelagoNodeReward = (
+    inventory: Pick<TInventoryDatabaseDocument, "MiscItems">,
+    mission: IMission | undefined
+): string | undefined => {
+    if (!archipelagoActive() || !mission || !(mission.Completes > 0) || mission.Tier) {
+        return undefined;
+    }
+    const locationId = nodeLocations.get(mission.Tag);
+    if (locationId === undefined) {
+        return undefined;
+    }
+    const type = patch!.locations[String(locationId)].display_type;
+    if (!type || inventory.MiscItems.some(x => x.ItemType == type)) {
+        return undefined;
+    }
+    return type.replace("/Lotus/", "/Lotus/StoreItems/");
+};
+
 /** Called when a quest is completed. Completing the goal quest finishes the game. */
 export const archipelagoOnQuestCompleted = (questKey: string): void => {
     if (!archipelagoActive() || state.goalSent) {
