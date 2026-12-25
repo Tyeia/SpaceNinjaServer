@@ -2,7 +2,8 @@ import type { Types } from "mongoose";
 import { config, configPath } from "../configService.ts";
 import { logger } from "../../utils/logger.ts";
 import { Account } from "../../models/loginModel.ts";
-import { addFusionPoints, addMissionComplete, getInventory } from "../inventoryService.ts";
+import { addFusionPoints, addItems, addMissionComplete, getInventory } from "../inventoryService.ts";
+import { sendWsBroadcastTo } from "../wsService.ts";
 import { addQuestKey } from "../questService.ts";
 import { createMessage } from "../inboxService.ts";
 import {
@@ -263,15 +264,50 @@ const applyItem = async (accountId: string, entry: IApReceivedItem): Promise<voi
     const sender = client?.playerName(entry.player) ?? `Player ${entry.player}`;
     const note = entry.player == (patch!.slot.player as number) ? "Found by you" : `From ${sender}`;
     const inventory = await getInventory(accountId, undefined);
-    const messages = await applyGrant(inventory, spec.grant, spec.name, note, state.junctionsGranted);
+    const notices = await applyGrant(inventory, spec.grant, spec.name, note, state.junctionsGranted);
+    const unclaimed = await addNoticeItems(inventory, notices);
     await inventory.save();
-    if (messages.length) {
-        await createMessage(accountId, messages);
+    sendWsBroadcastTo(accountId, { sync_inventory: true, update_inventory: true });
+    if (unclaimed.length) {
+        await createMessage(accountId, unclaimed);
     }
+    showReceivedNotices(accountId, notices);
     logger.info(`Archipelago: received ${spec.name} (${note.toLowerCase()})`);
 };
 
 type TMessage = Parameters<typeof createMessage>[1][number];
+
+/**
+ * Puts the items of the notices straight into the inventory. Returns the notices whose items could not be added that
+ * way; those are mailed with their attachments, so nothing is lost.
+ */
+const addNoticeItems = async (inventory: TInventoryDatabaseDocument, notices: TMessage[]): Promise<TMessage[]> => {
+    const failed: TMessage[] = [];
+    for (const notice of notices) {
+        try {
+            if (notice.att) {
+                await addItems(inventory, notice.att);
+            }
+            if (notice.countedAtt) {
+                await addItems(inventory, notice.countedAtt);
+            }
+        } catch (e) {
+            logger.warn(`Archipelago: could not add ${notice.sub} directly, mailing it: ${(e as Error).message}`);
+            failed.push(notice);
+        }
+    }
+    return failed;
+};
+
+/** Shows received items on the game's overlay. Without the overlay script they arrive quietly. */
+const showReceivedNotices = (accountId: string, notices: TMessage[]): void => {
+    if (config.archipelago?.locationMessages === false || !isOverlayPolling(accountId)) {
+        return;
+    }
+    for (const notice of notices) {
+        queueOverlayNotice(accountId, `${notice.sub}\n${notice.msg}`);
+    }
+};
 
 const message = (sub: string, msg: string, extra: Partial<TMessage> = {}): TMessage => ({
     sndr: SENDER,
@@ -281,8 +317,8 @@ const message = (sub: string, msg: string, extra: Partial<TMessage> = {}): TMess
 });
 
 /**
- * Applies a grant that only changes the inventory document in memory. Returns the inbox messages to send once the
- * inventory is saved, or undefined for kinds that need the database (see applyGrant).
+ * Applies a grant that only changes the inventory document in memory. Returns the notices to show the player, with
+ * any items still to be added as their attachments, or undefined for kinds that need the database (see applyGrant).
  */
 export const applyInventoryGrant = (
     inventory: TInventoryDatabaseDocument,
@@ -329,7 +365,7 @@ export const applyInventoryGrant = (
     }
 };
 
-/** Applies one grant to the inventory. Returns the inbox messages to send once the inventory is saved. */
+/** Applies one grant to the inventory. Returns the notices for it (see applyInventoryGrant). */
 const applyGrant = async (
     inventory: TInventoryDatabaseDocument,
     grant: TApGrant,
@@ -415,10 +451,14 @@ const showCheckNotice = async (accountId: string, locationId: number): Promise<v
 /** Mails the notices that the overlay script did not pick up in time. */
 const mailExpiredNotices = (): void => {
     for (const notice of takeExpiredOverlayNotices(OVERLAY_FALLBACK_MS)) {
+        const { fallback } = notice;
+        if (!fallback) {
+            continue; // a received item: it is in the inventory already
+        }
         logger.warn(
             `Archipelago: the overlay script never picked up notice #${notice.id}; sending it as an inbox message`
         );
-        createMessage(notice.accountId, [message(notice.fallback.sub, notice.fallback.msg)]).catch((e: unknown) =>
+        createMessage(notice.accountId, [message(fallback.sub, fallback.msg)]).catch((e: unknown) =>
             logger.error(`Archipelago: failed to mail an overlay notice: ${(e as Error).message}`)
         );
     }

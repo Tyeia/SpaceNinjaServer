@@ -14,7 +14,7 @@ export interface IOverlayNotice {
     accountId: string;
     text: string; // "location\nreward"
     queuedAt: number;
-    fallback: IOverlayMessage; // what to mail if the script never comes for it
+    fallback?: IOverlayMessage; // what to mail if the script never comes for it
 }
 
 /** The script is considered gone when it has not polled for this long. */
@@ -32,7 +32,7 @@ export const isOverlayPolling = (accountId: string, now: number = Date.now()): b
 export const queueOverlayNotice = (
     accountId: string,
     text: string,
-    fallback: IOverlayMessage,
+    fallback?: IOverlayMessage,
     now: number = Date.now()
 ): IOverlayNotice => {
     const notice = { id: nextNoticeId++, accountId, text, queuedAt: now, fallback };

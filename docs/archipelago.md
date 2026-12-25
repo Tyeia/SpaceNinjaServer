@@ -35,10 +35,9 @@ account. `locationMessages` sends an inbox message when you find a check.
 ## What the server does
 
 - **Checks:** clearing a node (normal missions, not Steel Path yet) sends its check.
-- **Items:** received items are applied in order and remembered, so a restart never gives one twice. Items that are
-  things (Warframes, weapons, blueprints, mods, medallions, resources) arrive as an inbox message with attachments,
-  and you get them when you open the message. Junction activations, quest access, Orbiter segments and Endo are applied
-  directly, with a message as notice.
+- **Items:** received items are applied in order and remembered, so a restart never gives one twice. They go straight
+  into the inventory, without an inbox message. The overlay shows each one while its script is running. Anything the
+  server cannot add directly is mailed as an attachment instead.
 - **Tutorial:** the weapons the tutorial hands out (primary, secondary, melee) are not given. Picking them up is a
   check instead, and the multiworld gives you your starting loadout when you connect. With `skipTutorial` on, the
   server sends those checks for you when the account is created, and does not hand out the usual free starting
