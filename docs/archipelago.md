@@ -33,6 +33,8 @@ account.
 
 ## What the server does
 
+- **End-of-mission screen:** it shows the item for every check made since the last one, including checks made during
+  the mission. A check made outside a mission shows after the next one.
 - **Checks:** clearing a node (normal missions, not Steel Path yet) sends its check.
 - **Quest checks:** completion rewards are sent as checks and not given. Rewards from the middle of a quest are sent as
   checks but still given, because the quest often needs them to continue. Completing a quest also sends the check for

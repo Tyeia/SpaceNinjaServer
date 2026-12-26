@@ -373,6 +373,7 @@ const reportCheck = (locationId: number): void => {
         return;
     }
     state.checked.push(locationId);
+    (state.unshown ??= []).push(locationId);
     saveState(state);
     client?.sendLocationChecks([locationId]);
     const location = patch!.locations[String(locationId)] as IApPatch["locations"][string] | undefined;
@@ -402,25 +403,31 @@ export const archipelagoHandleMission = (
 };
 
 /**
- * The item to show on the end-of-mission screen for a node's check, as a store item path. Given once: not again while
- * the inventory holds it.
+ * The items to show on an end-of-mission screen for the given checks, as store item paths. Each is given once: not
+ * while the inventory already holds it.
  */
-export const archipelagoNodeReward = (
-    inventory: Pick<TInventoryDatabaseDocument, "MiscItems">,
-    mission: IMission | undefined
-): string | undefined => {
-    if (!archipelagoActive() || !mission || !(mission.Completes > 0) || mission.Tier) {
-        return undefined;
+export const checkRewards = (
+    locations: IApPatch["locations"],
+    locationIds: number[],
+    inventory: Pick<TInventoryDatabaseDocument, "MiscItems">
+): string[] =>
+    locationIds.flatMap(id => {
+        const type = (locations[String(id)] as IApPatch["locations"][string] | undefined)?.display_type;
+        if (!type || inventory.MiscItems.some(x => x.ItemType == type)) {
+            return [];
+        }
+        return [type.replace("/Lotus/", "/Lotus/StoreItems/")];
+    });
+
+/** Takes the items of every check made since the last end-of-mission screen, including those made mid-mission. */
+export const archipelagoTakeCheckRewards = (inventory: Pick<TInventoryDatabaseDocument, "MiscItems">): string[] => {
+    if (!archipelagoActive() || !state.unshown?.length) {
+        return [];
     }
-    const locationId = nodeLocations.get(mission.Tag);
-    if (locationId === undefined) {
-        return undefined;
-    }
-    const type = patch!.locations[String(locationId)].display_type;
-    if (!type || inventory.MiscItems.some(x => x.ItemType == type)) {
-        return undefined;
-    }
-    return type.replace("/Lotus/", "/Lotus/StoreItems/");
+    const rewards = checkRewards(patch!.locations, state.unshown, inventory);
+    state.unshown = [];
+    saveState(state);
+    return rewards;
 };
 
 const reportQuestChecks = (locationIds: number[]): void => {
