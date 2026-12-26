@@ -17,6 +17,7 @@ import { MongoMemoryServer } from "mongodb-memory-server-core";
 import { args } from "./helpers/commandLineArguments.ts";
 import { runSelfTests } from "./services/selfTestService.ts";
 import { prepareArchipelago, startArchipelago } from "./services/archipelago/archipelagoService.ts";
+import { wipeDatabaseForNewSeed } from "./services/archipelago/databaseReset.ts";
 
 prepareArchipelago(args.archipelagoPatch); // an .apopenwf patch file can change config.json, so this comes first
 
@@ -97,6 +98,7 @@ if (args.test) {
     } else {
         logger.info("Connected to MongoDB (version unknown)");
     }
+    await wipeDatabaseForNewSeed();
     await migrateLegacyEventMessageFlags();
     syncConfigWithDatabase();
 

@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { Types } from "mongoose";
 import { config, configPath } from "../configService.ts";
 import { logger } from "../../utils/logger.ts";
@@ -11,10 +12,10 @@ import { accountCheatBooleans } from "../../types/inventoryTypes/inventoryTypes.
 import type { IMission } from "../../types/inventoryTypes/inventoryTypes.ts";
 import { ArchipelagoClient } from "./client.ts";
 import type { IApConnected, IApReceivedItem } from "./client.ts";
-import { applyPatchToConfigFile, findPatchPath, loadPatch } from "./patchFile.ts";
+import { applyPatchToConfigFile, findPatchPath, loadPatch, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch, IApPatchItem, TApGrant } from "./patchFile.ts";
 import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
-import { loadState, saveState } from "./state.ts";
+import { deleteState, loadState, saveState } from "./state.ts";
 import type { IArchipelagoState } from "./state.ts";
 
 const SENDER = "Archipelago";
@@ -63,6 +64,9 @@ export const prepareArchipelago = (patchArg: string | undefined): void => {
         process.exit(1);
     }
     const result = applyPatchToConfigFile(patch, configPath);
+    if (readSeedRecord(path.dirname(configPath))?.wipeDatabase) {
+        deleteState(); // progress from before the wipe must not count, even if this seed was played before
+    }
     console.log(`Archipelago patch ${patchPath} loaded for slot ${patch.slot.slot_name}; config.json ${result}.`);
 };
 

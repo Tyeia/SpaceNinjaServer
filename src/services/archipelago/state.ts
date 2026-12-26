@@ -25,6 +25,10 @@ export const loadState = (seedName: string, slotName: string): IArchipelagoState
     return { seedName, slotName, itemsApplied: 0, checked: [], junctionsGranted: [], goalSent: false };
 };
 
+export const deleteState = (): void => {
+    fs.rmSync(stateFilePath, { force: true });
+};
+
 export const saveState = (state: IArchipelagoState): void => {
     fs.writeFileSync(stateFilePath, JSON.stringify(state, null, 2) + "\n");
 };
