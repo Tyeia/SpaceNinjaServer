@@ -5,6 +5,7 @@ import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/in
 import { applyInventoryGrant } from "./archipelagoService.ts";
 import { applyPatchToConfigFile } from "./patchFile.ts";
 import type { IApPatch } from "./patchFile.ts";
+import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
 import { readZipEntries } from "./zipReader.ts";
 
 // A zip made by Python's zipfile: archipelago.json and slot.json deflated, stored.txt stored.
@@ -138,6 +139,43 @@ export const selfTestArchipelago = (): boolean => {
     const item = applyInventoryGrant(inventory, { kind: "item", type: "/Lotus/Powersuits/Foo" }, "Foo", "y", granted);
     if (item?.[0].att?.[0] != "/Lotus/Powersuits/Foo") {
         return fail("item grant did not attach the item to the message");
+    }
+    // quest checks: stage and completion rewards, unlocks, and what the quest no longer gives
+    const quest = "/Lotus/Types/Keys/A/AQuestKeyChain";
+    const other = "/Lotus/Types/Keys/B/BQuestKeyChain";
+    const next = "/Lotus/Types/Keys/C/CQuestKeyChain";
+    const reward = (type: string, trigger: string): object => ({
+        trigger: { kind: "quest_reward", quest, type, trigger }
+    });
+    const locations = {
+        "1": reward("/Lotus/Types/StageItem", "stage:2"),
+        "2": reward("/Lotus/Types/Blueprint", "completion"),
+        "3": { trigger: { kind: "quest_unlock", target: next, sources: [quest, other] } }
+    } as unknown as IApPatch["locations"];
+    const same = (found: number[], wanted: string): boolean => found.join() == wanted;
+    if (!same(stageLocations(locations, quest, 1), "") || !same(stageLocations(locations, quest, 2), "1")) {
+        return fail("a quest stage check is wrong");
+    }
+    if (
+        !same(
+            completionLocations(locations, quest, () => false),
+            "1,2"
+        ) ||
+        !same(
+            completionLocations(locations, quest, () => true),
+            "1,2,3"
+        )
+    ) {
+        return fail("quest completion checks are wrong");
+    }
+    if (
+        !isWithheldQuestItem(locations, quest, "/Lotus/StoreItems/Types/Blueprint") ||
+        !isWithheldQuestItem(locations, quest, next) ||
+        !isWithheldQuestItem(locations, other, "/Lotus/Types/Keys/C/CEmailItem") ||
+        isWithheldQuestItem(locations, quest, "/Lotus/Types/StageItem") ||
+        isWithheldQuestItem(locations, other, "/Lotus/Types/Blueprint")
+    ) {
+        return fail("the wrong quest items are withheld");
     }
     return true;
 };

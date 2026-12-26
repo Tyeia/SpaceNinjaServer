@@ -13,6 +13,7 @@ import { ArchipelagoClient } from "./client.ts";
 import type { IApConnected, IApReceivedItem } from "./client.ts";
 import { applyPatchToConfigFile, findPatchPath, loadPatch } from "./patchFile.ts";
 import type { IApPatch, IApPatchItem, TApGrant } from "./patchFile.ts";
+import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
 import { loadState, saveState } from "./state.ts";
 import type { IArchipelagoState } from "./state.ts";
 
@@ -408,9 +409,44 @@ export const archipelagoHandleMission = (
     return true;
 };
 
-/** Called when a quest is completed. Completing the goal quest finishes the game. */
-export const archipelagoOnQuestCompleted = (questKey: string): void => {
-    if (!archipelagoActive() || state.goalSent) {
+const reportQuestChecks = (accountId: Types.ObjectId | string, locationIds: number[]): void => {
+    for (const id of locationIds) {
+        reportCheck(accountId, id).catch((e: unknown) =>
+            logger.error(`Archipelago: failed to report a check: ${(e as Error).message}`)
+        );
+    }
+};
+
+/** Whether a quest must not give this item, because the multiworld does (see questChecks.ts). */
+export const archipelagoWithholdsQuestItem = (questKey: string, itemType: string): boolean => {
+    if (!archipelagoActive() || !isWithheldQuestItem(patch!.locations, questKey, itemType)) {
+        return false;
+    }
+    logger.debug(`Archipelago: ${questKey} does not give ${itemType}; it is in the multiworld`);
+    return true;
+};
+
+/** Called when the items of a quest stage are given out. */
+export const archipelagoOnQuestStage = (accountId: Types.ObjectId | string, questKey: string, stage: number): void => {
+    if (!archipelagoActive()) {
+        return;
+    }
+    bindAccount(accountId);
+    reportQuestChecks(accountId, stageLocations(patch!.locations, questKey, stage));
+};
+
+/** Called when a quest is completed: sends its checks. Completing the goal quest finishes the game. */
+export const archipelagoOnQuestCompleted = (
+    inventory: Pick<TInventoryDatabaseDocument, "accountOwnerId" | "QuestKeys">,
+    questKey: string
+): void => {
+    if (!archipelagoActive()) {
+        return;
+    }
+    bindAccount(inventory.accountOwnerId);
+    const isCompleted = (key: string): boolean => inventory.QuestKeys.some(q => q.ItemType == key && q.Completed);
+    reportQuestChecks(inventory.accountOwnerId, completionLocations(patch!.locations, questKey, isCompleted));
+    if (state.goalSent) {
         return;
     }
     const goal = (slotDataFromServer.goal_quest_key ?? patch!.slot.slot_data.goal_quest_key) as string | undefined;

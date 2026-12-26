@@ -35,6 +35,10 @@ account. `locationMessages` sends an inbox message when you find a check.
 ## What the server does
 
 - **Checks:** clearing a node (normal missions, not Steel Path yet) sends its check.
+- **Quest checks:** completion rewards are sent as checks and not given. Rewards from the middle of a quest are sent as
+  checks but still given, because the quest often needs them to continue. Completing a quest also sends the check for
+  each quest it would unlock (once every quest needed for it is done), and that quest is not handed out. Rewards that
+  only arrive as attachments of a quest's inbox messages are not locations yet.
 - **Items:** received items are applied in order and remembered, so a restart never gives one twice. Items that are
   things (Warframes, weapons, blueprints, mods, medallions, resources) arrive as an inbox message with attachments,
   and you get them when you open the message. Junction activations, quest access, Orbiter segments and Endo are applied
@@ -54,5 +58,4 @@ State is kept in `archipelago-state.json` next to the server. Delete it to start
 
 ## Not done yet
 
-Steel Path nodes, quest reward and quest unlock locations, suppressing vanilla rewards, quest and area gating beyond
-junctions, DeathLink, and the client scripting layer.
+Steel Path nodes, quest and area gating beyond junctions, DeathLink, and the client scripting layer.

@@ -24,7 +24,11 @@ import { addString } from "../helpers/stringHelpers.ts";
 import { unlockShipFeature } from "./personalRoomsService.ts";
 import { eEquipmentFeatures } from "../types/equipmentTypes.ts";
 import { BV_LATEST } from "../constants/gameVersions.ts";
-import { archipelagoOnQuestCompleted } from "./archipelago/archipelagoService.ts";
+import {
+    archipelagoOnQuestCompleted,
+    archipelagoOnQuestStage,
+    archipelagoWithholdsQuestItem
+} from "./archipelago/archipelagoService.ts";
 
 export interface IUpdateQuestRequest {
     QuestKeys: IQuestKeyClient[];
@@ -283,7 +287,7 @@ const handleQuestCompletion = async (
     isRerun: boolean = false
 ): Promise<void> => {
     logger.debug(`completed quest ${questKey}`);
-    archipelagoOnQuestCompleted(questKey);
+    archipelagoOnQuestCompleted(inventory, questKey);
 
     if (inventory.ActiveQuest == questKey) inventory.ActiveQuest = "";
     if (questKey == "/Lotus/Types/Keys/OrokinMoonQuest/OrokinMoonQuestKeyChain") {
@@ -292,7 +296,7 @@ const handleQuestCompletion = async (
             : [
                   "/Lotus/Weapons/Tenno/Melee/Swords/StalkerTwo/StalkerTwoSmallSword",
                   "/Lotus/Upgrades/Skins/Sigils/ScarSigil"
-              ];
+              ].filter(item => !archipelagoWithholdsQuestItem(questKey, item));
         await createMessage(inventory.accountOwnerId, [
             {
                 sndr: "/Lotus/Language/Bosses/Ordis",
@@ -326,7 +330,8 @@ const handleQuestCompletion = async (
         doesQuestCompletionFinishSet(inventory, questKey, [
             "/Lotus/Types/Keys/NewWarQuest/NewWarQuestKeyChain",
             "/Lotus/Types/Keys/InfestedMicroplanetQuest/InfestedMicroplanetQuestKeyChain"
-        ])
+        ]) &&
+        !archipelagoWithholdsQuestItem(questKey, "/Lotus/Types/Keys/EntratiLab/EntratiQuestKeyChain")
     ) {
         await createMessage(inventory.accountOwnerId, [
             {
@@ -345,7 +350,8 @@ const handleQuestCompletion = async (
         doesQuestCompletionFinishSet(inventory, questKey, [
             "/Lotus/Types/Keys/1999PrologueQuest/1999PrologueQuestKeyChain",
             "/Lotus/Types/Keys/DuviriQuest/DuviriQuestKeyChain"
-        ])
+        ]) &&
+        !archipelagoWithholdsQuestItem(questKey, "/Lotus/Types/Keys/1999Quest/1999QuestKeyChain")
     ) {
         await createMessage(inventory.accountOwnerId, [
             {
@@ -362,7 +368,11 @@ const handleQuestCompletion = async (
     const questCompletionItems = getQuestCompletionItems(questKey);
     logger.debug(`quest completion items`, questCompletionItems);
     if (questCompletionItems) {
-        await addItems(inventory, questCompletionItems, inventoryChanges);
+        await addItems(
+            inventory,
+            questCompletionItems.filter(item => !archipelagoWithholdsQuestItem(questKey, item.ItemType)),
+            inventoryChanges
+        );
         for (const item of questCompletionItems) {
             await removeRequiredItems(inventory, item.ItemType);
         }
@@ -376,6 +386,8 @@ export const giveKeyChainItem = async (
     buildVersion: number
 ): Promise<IInventoryChanges> => {
     let inventoryChanges: IInventoryChanges = {};
+
+    archipelagoOnQuestStage(inventory.accountOwnerId, keyChainInfo.KeyChain, keyChainInfo.ChainStage);
 
     if (!questKey.Progress?.[keyChainInfo.ChainStage]?.i) {
         inventoryChanges = await addKeyChainItems(inventory, keyChainInfo, buildVersion);
