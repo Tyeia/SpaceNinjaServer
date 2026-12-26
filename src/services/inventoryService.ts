@@ -147,6 +147,7 @@ import { buildVersionToInt } from "../helpers/versionHelper.ts";
 import {
     archipelagoActive,
     archipelagoOnTutorialGear,
+    archipelagoSkipTutorial,
     archipelagoWithholdsQuestItem
 } from "./archipelago/archipelagoService.ts";
 
@@ -286,8 +287,9 @@ export const createInventory = async (
             inventory.PlayedParkourTutorial = true;
             const startingGear = await addStartingGear(inventory);
             if (archipelagoActive()) {
-                // The multiworld decides what the player has: no free quests, nodes or loadout. The tutorial's
+                // The multiworld decides what the player has: no free rewards, nodes or loadout. The tutorial's
                 // weapon pickups were sent as checks by addStartingGear.
+                await archipelagoSkipTutorial(inventory);
             } else {
                 await completeQuest(inventory, "/Lotus/Types/Keys/VorsPrize/VorsPrizeQuestKeyChain", BV_LATEST);
                 await completeQuest(inventory, "/Lotus/Types/Keys/ModQuest/ModQuestKeyChain", BV_LATEST);

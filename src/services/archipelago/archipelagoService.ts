@@ -6,6 +6,8 @@ import { addFusionPoints, addMissionComplete, getInventory } from "../inventoryS
 import { addQuestKey } from "../questService.ts";
 import { createMessage } from "../inboxService.ts";
 import { unlockShipFeature } from "../personalRoomsService.ts";
+import { addString } from "../../helpers/stringHelpers.ts";
+import { ExportKeys } from "warframe-public-export-plus";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
 import { accountCheatBooleans } from "../../types/inventoryTypes/inventoryTypes.ts";
 import type { IMission } from "../../types/inventoryTypes/inventoryTypes.ts";
@@ -99,7 +101,7 @@ export const startArchipelago = (): void => {
 
     setInterval(() => void deliverPending(), RETRY_DELIVERY_MS).unref();
     if (state.accountId) {
-        void applyAccountCheats(state.accountId).catch(logCheatError);
+        turnOnAccountCheats(state.accountId);
     }
     connect();
 };
@@ -201,7 +203,7 @@ const resolveAccountId = async (): Promise<string | undefined> => {
         state.accountId = matches[0]._id.toString();
         saveState(state);
         logger.info(`Archipelago: using account ${matches[0].DisplayName}`);
-        void applyAccountCheats(state.accountId).catch(logCheatError);
+        turnOnAccountCheats(state.accountId);
         return state.accountId;
     }
     return undefined;
@@ -212,7 +214,7 @@ const bindAccount = (accountId: Types.ObjectId | string): void => {
         state.accountId = accountId.toString();
         saveState(state);
         logger.info(`Archipelago: using account ${state.accountId}`);
-        void applyAccountCheats(state.accountId).catch(logCheatError);
+        turnOnAccountCheats(state.accountId);
     }
 };
 
@@ -339,6 +341,13 @@ const applyGrant = async (
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Account cheats
+
+const turnOnAccountCheats = (accountId: string): void => {
+    void applyAccountCheats(accountId).catch(() => {
+        // A new account is bound while it is still being created, before its inventory is saved.
+        setTimeout(() => void applyAccountCheats(accountId).catch(logCheatError), 5000).unref();
+    });
+};
 
 /** Turns on the cheats the patch asks for (for example no daily standing limits) for the account that plays the slot. */
 const applyAccountCheats = async (accountId: string): Promise<void> => {
@@ -474,6 +483,45 @@ export const archipelagoOnQuestCompleted = (
         saveState(state);
         client?.sendGoal();
         logger.info("Archipelago: goal reached");
+    }
+};
+
+const TUTORIAL_QUESTS = [
+    "/Lotus/Types/Keys/VorsPrize/VorsPrizeQuestKeyChain",
+    "/Lotus/Types/Keys/ModQuest/ModQuestKeyChain"
+];
+
+/**
+ * Skips Vor's Prize and The Teacher on a new account. Unlike completeQuest, this gives nothing that the quests would:
+ * their segments are either in the multiworld or listed by the patch to be given here. Their checks are still sent.
+ */
+export const archipelagoSkipTutorial = async (inventory: TInventoryDatabaseDocument): Promise<void> => {
+    for (const questKey of TUTORIAL_QUESTS) {
+        const stages = ExportKeys[questKey].chainStages!;
+        const progress = stages.map(() => ({ c: 0, i: true, m: true, b: [] }));
+        const existing = inventory.QuestKeys.find(q => q.ItemType == questKey);
+        if (existing) {
+            existing.Progress = progress;
+            existing.unlock = true;
+            existing.Completed = true;
+            existing.CompletionDate = new Date();
+        } else {
+            addQuestKey(inventory, {
+                ItemType: questKey,
+                unlock: true,
+                Completed: true,
+                CompletionDate: new Date(),
+                Progress: progress
+            });
+        }
+        archipelagoOnQuestCompleted(inventory, questKey);
+    }
+    inventory.ActiveQuest = "";
+    // The client would set this at the end of The Teacher.
+    addString(inventory.NodeIntrosCompleted, "ModQuestTeshinAccess");
+
+    for (const feature of (patch?.slot.slot_data.start_ship_features ?? []) as string[]) {
+        await unlockShipFeature(inventory, feature);
     }
 };
 
