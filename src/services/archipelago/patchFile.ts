@@ -108,18 +108,53 @@ const deepMerge = (target: TJsonObject, source: TJsonObject): TJsonObject => {
     return target;
 };
 
+/** Which seed and slot config.json was set up for. Shared with the apworld's launcher (sns_setup.py). */
+export interface IApSeedRecord {
+    seedName: string;
+    slotName: string;
+    wipeDatabase: boolean; // set when config.json is replaced, cleared once the server has wiped the database
+    previousSeedName?: string;
+}
+
+export const SEED_RECORD_NAME = "archipelago-seed.json";
+
+export const readSeedRecord = (folder: string): IApSeedRecord | undefined => {
+    const file = path.join(folder, SEED_RECORD_NAME);
+    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf-8")) as IApSeedRecord) : undefined;
+};
+
+export const writeSeedRecord = (folder: string, record: IApSeedRecord): void => {
+    fs.writeFileSync(path.join(folder, SEED_RECORD_NAME), JSON.stringify(record, null, 2) + "\n");
+};
+
 /**
- * Makes config.json match the patch. With no config.json yet, the patch's config is used as is. Otherwise only the
+ * Makes config.json match the patch. For a new seed or slot (or when none is recorded) the whole file is replaced by the
+ * patch's config and a database wipe is requested. For the same seed, only the
  * changes the player's YAML asked for are applied on top of the existing file, and the room's address and password
  * that the player has filled in are kept.
  */
 export const applyPatchToConfigFile = (
     patch: IApPatch,
     configFilePath: string
-): "created" | "updated" | "unchanged" => {
-    if (!fs.existsSync(configFilePath)) {
+): "created" | "replaced" | "updated" | "unchanged" => {
+    const folder = path.dirname(configFilePath);
+    const record = readSeedRecord(folder);
+    const newSeed = record?.seedName != patch.slot.seed_name || record.slotName != patch.slot.slot_name;
+    const exists = fs.existsSync(configFilePath);
+    if (newSeed || !exists) {
+        if (exists) {
+            fs.copyFileSync(configFilePath, configFilePath + ".bak");
+        }
         fs.writeFileSync(configFilePath, JSON.stringify(patch.config, null, 4) + "\n");
-        return "created";
+        if (newSeed) {
+            writeSeedRecord(folder, {
+                seedName: patch.slot.seed_name,
+                slotName: patch.slot.slot_name,
+                wipeDatabase: true,
+                previousSeedName: record?.seedName
+            });
+        }
+        return exists ? "replaced" : "created";
     }
     const current = JSON.parse(fs.readFileSync(configFilePath, "utf-8")) as TJsonObject;
     const wanted = structuredClone(current);

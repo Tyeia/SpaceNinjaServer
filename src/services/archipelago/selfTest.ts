@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
 import { applyInventoryGrant } from "./archipelagoService.ts";
-import { applyPatchToConfigFile } from "./patchFile.ts";
+import { applyPatchToConfigFile, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch } from "./patchFile.ts";
 import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
 import { readZipEntries } from "./zipReader.ts";
@@ -44,6 +44,7 @@ export const selfTestArchipelago = (): boolean => {
         const patch = {
             config: { archipelago: { enabled: true, server: "", slotName: "Slot", password: "" }, skipTutorial: true },
             slot: {
+                seed_name: "1",
                 slot_name: "Slot",
                 slot_data: { server_config_overrides: { skipTutorial: true, tunables: { prohibitTeleport: true } } }
             }
@@ -80,6 +81,15 @@ export const selfTestArchipelago = (): boolean => {
         }
         if (!fs.existsSync(file + ".bak")) {
             return fail("no config.json.bak was made");
+        }
+
+        // a new seed replaces the whole file and asks for a wipe
+        patch.slot.seed_name = "2";
+        if (applyPatchToConfigFile(patch, file) != "replaced") {
+            return fail("a new seed did not replace config.json");
+        }
+        if (fs.readFileSync(file, "utf-8").includes("localhost:38281") || !readSeedRecord(folder)?.wipeDatabase) {
+            return fail("a new seed kept old settings or did not ask for a wipe");
         }
     } finally {
         fs.rmSync(folder, { recursive: true, force: true });
