@@ -368,7 +368,7 @@ const applyAccountCheats = async (accountId: string): Promise<void> => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Checks
 
-const reportCheck = async (accountId: Types.ObjectId | string, locationId: number): Promise<void> => {
+const reportCheck = (locationId: number): void => {
     if (state.checked.includes(locationId)) {
         return;
     }
@@ -376,12 +376,6 @@ const reportCheck = async (accountId: Types.ObjectId | string, locationId: numbe
     saveState(state);
     client?.sendLocationChecks([locationId]);
     const location = patch!.locations[String(locationId)] as IApPatch["locations"][string] | undefined;
-    if (location && config.archipelago?.locationMessages !== false) {
-        const { item } = location;
-        await createMessage(accountId, [
-            message(`${location.name}`, `You found ${item.name}${item.player ? ` for ${item.player}` : ""}.`)
-        ]);
-    }
     logger.info(`Archipelago: checked ${location?.name ?? locationId}`);
 };
 
@@ -402,9 +396,7 @@ export const archipelagoHandleMission = (
     }
     const locationId = nodeLocations.get(mission.Tag);
     if (locationId !== undefined && mission.Completes > 0 && !mission.Tier) {
-        reportCheck(inventory.accountOwnerId, locationId).catch((e: unknown) =>
-            logger.error(`Archipelago: failed to report a check: ${(e as Error).message}`)
-        );
+        reportCheck(locationId);
     }
     return true;
 };
@@ -431,11 +423,9 @@ export const archipelagoNodeReward = (
     return type.replace("/Lotus/", "/Lotus/StoreItems/");
 };
 
-const reportQuestChecks = (accountId: Types.ObjectId | string, locationIds: number[]): void => {
+const reportQuestChecks = (locationIds: number[]): void => {
     for (const id of locationIds) {
-        reportCheck(accountId, id).catch((e: unknown) =>
-            logger.error(`Archipelago: failed to report a check: ${(e as Error).message}`)
-        );
+        reportCheck(id);
     }
 };
 
@@ -454,7 +444,7 @@ export const archipelagoOnQuestStage = (accountId: Types.ObjectId | string, ques
         return;
     }
     bindAccount(accountId);
-    reportQuestChecks(accountId, stageLocations(patch!.locations, questKey, stage));
+    reportQuestChecks(stageLocations(patch!.locations, questKey, stage));
 };
 
 /** Called when a quest is completed: sends its checks. Completing the goal quest finishes the game. */
@@ -467,7 +457,7 @@ export const archipelagoOnQuestCompleted = (
     }
     bindAccount(inventory.accountOwnerId);
     const isCompleted = (key: string): boolean => inventory.QuestKeys.some(q => q.ItemType == key && q.Completed);
-    reportQuestChecks(inventory.accountOwnerId, completionLocations(patch!.locations, questKey, isCompleted));
+    reportQuestChecks(completionLocations(patch!.locations, questKey, isCompleted));
     if (state.goalSent) {
         return;
     }
@@ -492,9 +482,7 @@ export const archipelagoOnTutorialGear = (accountId: Types.ObjectId | string): b
     bindAccount(accountId);
     for (const [id, location] of Object.entries(patch!.locations)) {
         if (location.trigger.kind == "tutorial_gear") {
-            reportCheck(accountId, Number(id)).catch((e: unknown) =>
-                logger.error(`Archipelago: failed to report a check: ${(e as Error).message}`)
-            );
+            reportCheck(Number(id));
         }
     }
     return true;

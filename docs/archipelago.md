@@ -24,13 +24,12 @@ account.
     "server": "archipelago.gg:38281",
     "slotName": "YourSlotName",
     "password": "",
-    "account": "",
-    "locationMessages": true
+    "account": ""
 }
 ```
 
 `account` is the email or display name of the account that plays the slot. Leave it empty if the server has only one
-account. `locationMessages` sends an inbox message when you find a check.
+account.
 
 ## What the server does
 
