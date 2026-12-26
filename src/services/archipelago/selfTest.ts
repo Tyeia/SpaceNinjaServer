@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
-import { applyInventoryGrant } from "./archipelagoService.ts";
+import { applyInventoryGrant, checkRewards } from "./archipelagoService.ts";
 import { applyPatchToConfigFile } from "./patchFile.ts";
 import type { IApPatch } from "./patchFile.ts";
 import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
@@ -176,6 +176,17 @@ export const selfTestArchipelago = (): boolean => {
         isWithheldQuestItem(locations, other, "/Lotus/Types/Blueprint")
     ) {
         return fail("the wrong quest items are withheld");
+    }
+    // end-of-mission items for checks: one each, not again once held
+    const shown = { "1": { display_type: "/Lotus/Types/Items/MiscItems/A" }, "2": {} };
+    const holder = (types: string[]): TInventoryDatabaseDocument =>
+        ({ MiscItems: types.map(ItemType => ({ ItemType })) }) as unknown as TInventoryDatabaseDocument;
+    if (
+        checkRewards(shown as unknown as IApPatch["locations"], [1, 2, 3], holder([])).join() !=
+            "/Lotus/StoreItems/Types/Items/MiscItems/A" ||
+        checkRewards(shown as unknown as IApPatch["locations"], [1], holder(["/Lotus/Types/Items/MiscItems/A"])).length
+    ) {
+        return fail("end-of-mission check items are wrong");
     }
     return true;
 };

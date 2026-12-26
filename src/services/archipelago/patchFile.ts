@@ -28,7 +28,22 @@ export interface IApPatchLocation {
     name: string;
     trigger: TApTrigger;
     item: { name: string; player: string; game: string; classification: number };
+    /** The custom item the patch's metadata patch defines for this location. */
+    display_type?: string;
+    /** item.name and item.player are base64 encoded, so that opening the patch does not show them. */
+    hidden?: boolean;
 }
+
+const unhide = (locations: Record<string, IApPatchLocation>): Record<string, IApPatchLocation> => {
+    for (const location of Object.values(locations)) {
+        if (location.hidden) {
+            location.item.name = Buffer.from(location.item.name, "base64").toString("utf-8");
+            location.item.player = Buffer.from(location.item.player, "base64").toString("utf-8");
+            location.hidden = false;
+        }
+    }
+    return locations;
+};
 
 export interface IApPatchSlot {
     format: number;
@@ -78,7 +93,7 @@ export const loadPatch = (patchPath: string): IApPatch => {
         slot,
         config: read<Record<string, unknown>>("config.json"),
         items: read<Record<string, IApPatchItem>>("items.json"),
-        locations: read<Record<string, IApPatchLocation>>("locations.json")
+        locations: unhide(read<Record<string, IApPatchLocation>>("locations.json"))
     };
 };
 

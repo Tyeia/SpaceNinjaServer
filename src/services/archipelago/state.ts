@@ -9,6 +9,7 @@ export interface IArchipelagoState {
     accountId?: string;
     itemsApplied: number; // how many of the items the Archipelago server sent (in order) have been applied
     checked: number[]; // location ids this slot has completed
+    unshown?: number[]; // checked, but not yet on an end-of-mission screen
     junctionsGranted: string[]; // junction node tags granted by an item
     goalSent: boolean;
 }

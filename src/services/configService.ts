@@ -43,7 +43,6 @@ export interface IArchipelagoConfig {
     slotName?: string;
     password?: string;
     account?: string; // email or display name of the account that plays this slot (default: the only account)
-    locationMessages?: boolean; // send an inbox message when a check is found (default: true)
 }
 
 export interface IConfig {

@@ -24,16 +24,17 @@ account.
     "server": "archipelago.gg:38281",
     "slotName": "YourSlotName",
     "password": "",
-    "account": "",
-    "locationMessages": true
+    "account": ""
 }
 ```
 
 `account` is the email or display name of the account that plays the slot. Leave it empty if the server has only one
-account. `locationMessages` sends an inbox message when you find a check.
+account.
 
 ## What the server does
 
+- **End-of-mission screen:** it shows the item for every check made since the last one, including checks made during
+  the mission. A check made outside a mission shows after the next one.
 - **Checks:** clearing a node (normal missions, not Steel Path yet) sends its check.
 - **Quest checks:** completion rewards are sent as checks and not given. Rewards from the middle of a quest are sent as
   checks but still given, because the quest often needs them to continue. Completing a quest also sends the check for
