@@ -15,6 +15,7 @@ export type TApGrant =
 /** Which game event completes a location. Written into locations.json of the patch file. */
 export type TApTrigger =
     | { kind: "node"; node: string; region: string }
+    | { kind: "archimedea"; type: "lab" | "hex"; elite: boolean }
     | { kind: "quest_reward"; quest: string; type: string; trigger: string }
     | { kind: "quest_unlock"; target: string; sources: string[] }
     | { kind: "tutorial_gear"; slot: string };
