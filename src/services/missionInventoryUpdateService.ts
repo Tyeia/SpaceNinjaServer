@@ -129,7 +129,11 @@ import { corpusDeathSquadInfo, grineerDeathSquadInfo } from "./invasionService.t
 import { libraryTargetToAvatar } from "../constants/synthesis.ts";
 import { buildVersionToInt, wikiDateToBuildVersionInt } from "../helpers/versionHelper.ts";
 import baro from "../constants/baro.ts";
-import { archipelagoHandleMission, archipelagoTakeCheckRewards } from "./archipelago/archipelagoService.ts";
+import {
+    archipelagoHandleArchimedea,
+    archipelagoHandleMission,
+    archipelagoTakeCheckRewards
+} from "./archipelago/archipelagoService.ts";
 
 const getRotations = async (
     rewardInfo: IRewardInfo,
@@ -1386,6 +1390,15 @@ export const addMissionRewards = async (
         isSteelPath
     );
     logger.debug("random mission drops:", MissionRewards);
+    // Before the check rewards are taken, so that an Archimedea's item shows on this mission's end screen.
+    if (rewardInfo.ConquestCompleted !== undefined) {
+        archipelagoHandleArchimedea(
+            inventory,
+            rewardInfo.ConquestType,
+            rewardInfo.ConquestCompleted,
+            rewardInfo.ConquestHardModeActive === 1
+        );
+    }
     for (const StoreItem of archipelagoTakeCheckRewards(inventory, missionTime)) {
         MissionRewards.push({ StoreItem, ItemCount: 1 });
     }

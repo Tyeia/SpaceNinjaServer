@@ -407,6 +407,41 @@ export const archipelagoHandleMission = (
     return true;
 };
 
+/** The location for finishing all three missions of an Archimedea, if this patch has one. */
+export const archimedeaLocationId = (
+    locations: IApPatch["locations"],
+    conquestType: string | undefined,
+    conquestCompleted: number,
+    hardMode: boolean
+): number | undefined => {
+    // conquestCompleted is the index of the mission just finished; 2 is the third and last one.
+    if (conquestCompleted != 2) {
+        return undefined;
+    }
+    const type = conquestType == "HexConquest" ? "hex" : "lab";
+    const found = Object.entries(locations).find(
+        ([, { trigger }]) => trigger.kind == "archimedea" && trigger.type == type && trigger.elite == hardMode
+    );
+    return found ? Number(found[0]) : undefined;
+};
+
+/** Called for every Archimedea mission completed. */
+export const archipelagoHandleArchimedea = (
+    inventory: Pick<TInventoryDatabaseDocument, "accountOwnerId">,
+    conquestType: string | undefined,
+    conquestCompleted: number,
+    hardMode: boolean
+): void => {
+    if (!archipelagoActive()) {
+        return;
+    }
+    bindAccount(inventory.accountOwnerId);
+    const locationId = archimedeaLocationId(patch!.locations, conquestType, conquestCompleted, hardMode);
+    if (locationId !== undefined) {
+        reportCheck(locationId);
+    }
+};
+
 /**
  * The items to show on an end-of-mission screen for the given checks, as store item paths. Each is given once: not
  * while the inventory already holds it.

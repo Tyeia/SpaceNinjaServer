@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
-import { applyInventoryGrant, checkRewards, checksDuringMission } from "./archipelagoService.ts";
+import { applyInventoryGrant, archimedeaLocationId, checkRewards, checksDuringMission } from "./archipelagoService.ts";
 import { applyPatchToConfigFile, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch } from "./patchFile.ts";
 import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
@@ -186,6 +186,21 @@ export const selfTestArchipelago = (): boolean => {
         isWithheldQuestItem(locations, other, "/Lotus/Types/Blueprint")
     ) {
         return fail("the wrong quest items are withheld");
+    }
+    // Archimedeas: only the third mission counts, and Deep, Temporal and Elite are told apart
+    const archimedeas = {
+        "1": { trigger: { kind: "archimedea", type: "lab", elite: false } },
+        "2": { trigger: { kind: "archimedea", type: "lab", elite: true } },
+        "3": { trigger: { kind: "archimedea", type: "hex", elite: false } }
+    } as unknown as IApPatch["locations"];
+    if (
+        archimedeaLocationId(archimedeas, undefined, 2, false) !== 1 ||
+        archimedeaLocationId(archimedeas, "LabConquest", 2, true) !== 2 ||
+        archimedeaLocationId(archimedeas, "HexConquest", 2, false) !== 3 ||
+        archimedeaLocationId(archimedeas, "HexConquest", 2, true) !== undefined ||
+        archimedeaLocationId(archimedeas, "HexConquest", 1, false) !== undefined
+    ) {
+        return fail("Archimedea checks are wrong");
     }
     // end-of-mission items for checks: one each, not again once held
     const shown = { "1": { display_type: "/Lotus/Types/Items/MiscItems/A" }, "2": {} };
