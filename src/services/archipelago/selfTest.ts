@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
-import { applyInventoryGrant, checkRewards } from "./archipelagoService.ts";
+import { applyInventoryGrant, checkRewards, checksDuringMission } from "./archipelagoService.ts";
 import { applyPatchToConfigFile } from "./patchFile.ts";
 import type { IApPatch } from "./patchFile.ts";
 import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
@@ -187,6 +187,14 @@ export const selfTestArchipelago = (): boolean => {
         checkRewards(shown as unknown as IApPatch["locations"], [1], holder(["/Lotus/Types/Items/MiscItems/A"])).length
     ) {
         return fail("end-of-mission check items are wrong");
+    }
+    const checks = [
+        { id: 1, at: 100_000 }, // before the mission
+        { id: 2, at: 500_000 }, // mid-mission
+        { id: 3, at: 1_000_000 } // at the end
+    ];
+    if (checksDuringMission(checks, 600, 1_000_000).join() != "2,3") {
+        return fail("checks from before the mission are shown");
     }
     return true;
 };
