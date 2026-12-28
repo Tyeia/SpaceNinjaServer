@@ -3,12 +3,18 @@ import path from "node:path";
 import { repoDir } from "../../helpers/pathHelper.ts";
 
 /** Progress that must survive restarts: which items were applied, which checks were found, and for whom. */
+export interface IUnshownCheck {
+    id: number;
+    at: number; // when the check was made, in milliseconds since the epoch
+}
+
 export interface IArchipelagoState {
     seedName: string;
     slotName: string;
     accountId?: string;
     itemsApplied: number; // how many of the items the Archipelago server sent (in order) have been applied
     checked: number[]; // location ids this slot has completed
+    unshown?: IUnshownCheck[]; // checked, but not yet on an end-of-mission screen
     junctionsGranted: string[]; // junction node tags granted by an item
     goalSent: boolean;
 }
