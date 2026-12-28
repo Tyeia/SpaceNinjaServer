@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { Types } from "mongoose";
 import { config, configPath } from "../configService.ts";
 import { logger } from "../../utils/logger.ts";
@@ -11,10 +12,11 @@ import { accountCheatBooleans } from "../../types/inventoryTypes/inventoryTypes.
 import type { IMission } from "../../types/inventoryTypes/inventoryTypes.ts";
 import { ArchipelagoClient } from "./client.ts";
 import type { IApConnected, IApReceivedItem } from "./client.ts";
-import { applyPatchToConfigFile, findPatchPath, loadPatch } from "./patchFile.ts";
+import { applyPatchToConfigFile, findPatchPath, loadPatch, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch, IApPatchItem, TApGrant } from "./patchFile.ts";
 import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
-import { loadState, saveState } from "./state.ts";
+import { deleteState, loadState, saveState } from "./state.ts";
+import type { IUnshownCheck } from "./state.ts";
 import type { IArchipelagoState } from "./state.ts";
 
 const SENDER = "Archipelago";
@@ -63,6 +65,9 @@ export const prepareArchipelago = (patchArg: string | undefined): void => {
         process.exit(1);
     }
     const result = applyPatchToConfigFile(patch, configPath);
+    if (readSeedRecord(path.dirname(configPath))?.wipeDatabase) {
+        deleteState(); // progress from before the wipe must not count, even if this seed was played before
+    }
     console.log(`Archipelago patch ${patchPath} loaded for slot ${patch.slot.slot_name}; config.json ${result}.`);
 };
 
@@ -373,7 +378,7 @@ const reportCheck = (locationId: number): void => {
         return;
     }
     state.checked.push(locationId);
-    (state.unshown ??= []).push(locationId);
+    (state.unshown ??= []).push({ id: locationId, at: Date.now() });
     saveState(state);
     client?.sendLocationChecks([locationId]);
     const location = patch!.locations[String(locationId)] as IApPatch["locations"][string] | undefined;
@@ -454,12 +459,31 @@ export const checkRewards = (
         return [type.replace("/Lotus/", "/Lotus/StoreItems/")];
     });
 
-/** Takes the items of every check made since the last end-of-mission screen, including those made mid-mission. */
-export const archipelagoTakeCheckRewards = (inventory: Pick<TInventoryDatabaseDocument, "MiscItems">): string[] => {
+// Allows for the time between the client ending the mission and its report being handled.
+const MISSION_REPORT_MARGIN_MS = 10_000;
+
+/** The checks made during a mission of the given length that has just ended. */
+export const checksDuringMission = (checks: IUnshownCheck[], missionSeconds: number, now: number): number[] => {
+    const start = now - missionSeconds * 1000 - MISSION_REPORT_MARGIN_MS;
+    return checks.filter(check => check.at >= start).map(check => check.id);
+};
+
+/**
+ * Takes the items of the checks made during the mission that just ended, including those made mid-mission. Checks made
+ * before it started (e.g. from the inbox) are dropped: they were not found in this mission.
+ */
+export const archipelagoTakeCheckRewards = (
+    inventory: Pick<TInventoryDatabaseDocument, "MiscItems">,
+    missionSeconds: number = 0
+): string[] => {
     if (!archipelagoActive() || !state.unshown?.length) {
         return [];
     }
-    const rewards = checkRewards(patch!.locations, state.unshown, inventory);
+    const rewards = checkRewards(
+        patch!.locations,
+        checksDuringMission(state.unshown, missionSeconds, Date.now()),
+        inventory
+    );
     state.unshown = [];
     saveState(state);
     return rewards;

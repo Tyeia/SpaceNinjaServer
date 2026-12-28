@@ -1362,7 +1362,8 @@ export const addMissionRewards = async (
         MiscItems: miscItems,
         sharedSessionId,
         RawUpgrades: rawUpgrades,
-        FusionTreasures: fusionTreasures
+        FusionTreasures: fusionTreasures,
+        MissionTime: missionTime
     }: IMissionInventoryUpdateRequest,
     firstCompletion: boolean
 ): Promise<AddMissionRewardsReturnType> => {
@@ -1398,7 +1399,7 @@ export const addMissionRewards = async (
             rewardInfo.ConquestHardModeActive === 1
         );
     }
-    for (const StoreItem of archipelagoTakeCheckRewards(inventory)) {
+    for (const StoreItem of archipelagoTakeCheckRewards(inventory, missionTime)) {
         MissionRewards.push({ StoreItem, ItemCount: 1 });
     }
     const inventoryChanges: IInventoryChanges = {};

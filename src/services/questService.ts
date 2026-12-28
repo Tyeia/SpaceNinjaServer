@@ -425,6 +425,10 @@ export const giveKeyChainMessage = async (
         keyChainMessage.countedAtt = [];
     }
 
+    keyChainMessage.att = keyChainMessage.att?.filter(
+        item => !archipelagoWithholdsQuestItem(keyChainInfo.KeyChain, item)
+    );
+
     if (sendMessage) {
         await createMessage(inventory.accountOwnerId, [keyChainMessage]);
     } else {

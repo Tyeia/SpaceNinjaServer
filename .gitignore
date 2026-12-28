@@ -26,5 +26,7 @@ yarn.lock
 
 # Archipelago
 /archipelago-state.json
+/archipelago-seed.json
+/db-backups
 *.apopenwf
 config.json.bak

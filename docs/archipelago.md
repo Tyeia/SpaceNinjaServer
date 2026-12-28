@@ -11,10 +11,10 @@ account.
 2. Put the patch file in the server folder (next to `config.json`), or start the server with
    `--archipelagoPatch path/to/file.apopenwf`. With no argument, the server uses the one `.apopenwf` file in its folder.
 3. Start the server once. It reads the patch and makes `config.json` match it:
-   - without a `config.json`, the config from the patch is written;
-   - with one, only the settings from your YAML (`server_config_overrides` in the patch) are applied, and the room's
-     `archipelago.server` and `archipelago.password` that you have filled in are kept. A `config.json.bak` is made
-     the first time.
+   - for a new seed or slot (or with no `archipelago-seed.json` yet), the whole file is replaced by the patch's
+     config, the old one is kept as `config.json.bak`, and the database is saved to `db-backups/` and wiped;
+   - for the same seed, only the settings your YAML asked for are changed, so the room address and password you filled
+     in are kept.
 4. Set `archipelago.server` in `config.json` to the room's address (for example `archipelago.gg:38281`), and
    `archipelago.password` if the room has one. Restart the server.
 
@@ -33,8 +33,8 @@ account.
 
 ## What the server does
 
-- **End-of-mission screen:** it shows the item for every check made since the last one, including checks made during
-  the mission. A check made outside a mission shows after the next one.
+- **End-of-mission screen:** it shows the item for every check made during the mission, including those
+  made mid-mission. Checks made outside a mission are not shown.
 - **Checks:** clearing a node (normal missions, not Steel Path yet) sends its check.
 - **Quest checks:** completion rewards are sent as checks and not given. Rewards from the middle of a quest are sent as
   checks but still given, because the quest often needs them to continue. Completing a quest also sends the check for
