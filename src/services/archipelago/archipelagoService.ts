@@ -16,7 +16,13 @@ import { ArchipelagoClient } from "./client.ts";
 import type { IApConnected, IApReceivedItem } from "./client.ts";
 import { applyPatchToConfigFile, findPatchPath, loadPatch, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch, IApPatchItem, TApGrant } from "./patchFile.ts";
-import { completionLocations, isQuestAccessInPool, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
+import {
+    completionLocations,
+    encounterLocations,
+    isQuestAccessInPool,
+    isWithheldQuestItem,
+    stageLocations
+} from "./questChecks.ts";
 import { deleteState, loadState, saveState } from "./state.ts";
 import type { IUnshownCheck } from "./state.ts";
 import type { IArchipelagoState } from "./state.ts";
@@ -511,6 +517,13 @@ export const archipelagoWithholdsQuestItem = (questKey: string, itemType: string
     }
     logger.debug(`Archipelago: ${questKey} does not give ${itemType}; it is in the multiworld`);
     return true;
+};
+
+/** Called when something in the game tries to give a quest key. */
+export const archipelagoOnQuestEncounter = (questKey: string): void => {
+    if (archipelagoActive()) {
+        reportQuestChecks(encounterLocations(patch!.locations, questKey));
+    }
 };
 
 /** Whether only the multiworld may give this quest key. The tutorial quests are started by the game itself. */

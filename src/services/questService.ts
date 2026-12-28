@@ -26,6 +26,7 @@ import { eEquipmentFeatures } from "../types/equipmentTypes.ts";
 import { BV_LATEST } from "../constants/gameVersions.ts";
 import {
     archipelagoOnQuestCompleted,
+    archipelagoOnQuestEncounter,
     archipelagoOnQuestStage,
     archipelagoWithholdsQuestItem,
     archipelagoWithholdsQuestKey
@@ -136,6 +137,11 @@ export const addQuestKey = (
     silentFailure?: boolean,
     ignoreMultiworld?: boolean
 ): IQuestKeyClient | undefined => {
+    // Before the check below: the access item may have arrived before the quest was found in the world.
+    if (!ignoreMultiworld) {
+        archipelagoOnQuestEncounter(questKey.ItemType);
+    }
+
     if (inventory.QuestKeys.some(q => q.ItemType === questKey.ItemType)) {
         if (!silentFailure) {
             logger.warn(`Quest key ${questKey.ItemType} already exists. It will not be added`);
