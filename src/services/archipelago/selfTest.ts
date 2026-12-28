@@ -5,7 +5,7 @@ import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/in
 import { applyInventoryGrant, archimedeaLocationId, checkRewards, checksDuringMission } from "./archipelagoService.ts";
 import { applyPatchToConfigFile, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch } from "./patchFile.ts";
-import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
+import { completionLocations, isQuestAccessInPool, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
 import { readZipEntries } from "./zipReader.ts";
 
 // A zip made by Python's zipfile: archipelago.json and slot.json deflated, stored.txt stored.
@@ -150,6 +150,11 @@ export const selfTestArchipelago = (): boolean => {
     if (item?.[0].att?.[0] != "/Lotus/Powersuits/Foo") {
         return fail("item grant did not attach the item to the message");
     }
+    const pool = { "1": { name: "Foo", grant: { kind: "quest_access" as const, quest: "/Lotus/Foo" } } };
+    if (!isQuestAccessInPool(pool, "/Lotus/Foo") || isQuestAccessInPool(pool, "/Lotus/Bar")) {
+        return fail("quest access in the pool is detected wrongly");
+    }
+
     // quest checks: stage and completion rewards, unlocks, and what the quest no longer gives
     const quest = "/Lotus/Types/Keys/A/AQuestKeyChain";
     const other = "/Lotus/Types/Keys/B/BQuestKeyChain";

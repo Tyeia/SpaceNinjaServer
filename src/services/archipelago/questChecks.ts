@@ -2,7 +2,7 @@
  * Which quest locations a quest event completes, and which vanilla grants it must no longer make.
  * See the "quest_reward" and "quest_unlock" triggers that the apworld writes into locations.json.
  */
-import type { IApPatchLocation } from "./patchFile.ts";
+import type { IApPatchItem, IApPatchLocation } from "./patchFile.ts";
 
 type TLocations = Record<string, IApPatchLocation>;
 
@@ -62,3 +62,10 @@ export const isWithheldQuestItem = (locations: TLocations, questKey: string, ite
         );
     });
 };
+
+/**
+ * Whether the multiworld holds this quest's access item, in which case nothing else may hand out the quest key: not an
+ * NPC or a shop in the world, a mission drop or an earlier quest.
+ */
+export const isQuestAccessInPool = (items: Record<string, IApPatchItem>, questKey: string): boolean =>
+    Object.values(items).some(({ grant }) => grant.kind == "quest_access" && grant.quest == questKey);
