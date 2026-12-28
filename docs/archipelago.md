@@ -11,10 +11,10 @@ account.
 2. Put the patch file in the server folder (next to `config.json`), or start the server with
    `--archipelagoPatch path/to/file.apopenwf`. With no argument, the server uses the one `.apopenwf` file in its folder.
 3. Start the server once. It reads the patch and makes `config.json` match it:
-   - without a `config.json`, the config from the patch is written;
-   - with one, only the settings from your YAML (`server_config_overrides` in the patch) are applied, and the room's
-     `archipelago.server` and `archipelago.password` that you have filled in are kept. A `config.json.bak` is made
-     the first time.
+   - for a new seed or slot (or with no `archipelago-seed.json` yet), the whole file is replaced by the patch's
+     config, the old one is kept as `config.json.bak`, and the database is saved to `db-backups/` and wiped;
+   - for the same seed, only the settings your YAML asked for are changed, so the room address and password you filled
+     in are kept.
 4. Set `archipelago.server` in `config.json` to the room's address (for example `archipelago.gg:38281`), and
    `archipelago.password` if the room has one. Restart the server.
 
