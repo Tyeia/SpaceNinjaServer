@@ -132,6 +132,7 @@ import baro from "../constants/baro.ts";
 import {
     archipelagoHandleArchimedea,
     archipelagoHandleMission,
+    archipelagoJunctionRewards,
     archipelagoTakeCheckRewards
 } from "./archipelago/archipelagoService.ts";
 
@@ -1615,7 +1616,9 @@ export const addMissionRewards = async (
 
             if (node.missionReward) {
                 missionCompletionCredits += await addFixedLevelRewards(
-                    node.missionReward,
+                    node.missionType == "MT_JUNCTION" && node.missionReward.items
+                        ? { ...node.missionReward, items: archipelagoJunctionRewards(node.missionReward.items) }
+                        : node.missionReward,
                     MissionRewards,
                     buildVersion,
                     rewardInfo

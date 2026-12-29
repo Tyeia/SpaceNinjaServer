@@ -21,6 +21,7 @@ import {
     encounterLocations,
     isQuestAccessInPool,
     isWithheldQuestItem,
+    keptJunctionRewards,
     stageLocations
 } from "./questChecks.ts";
 import { deleteState, loadState, saveState } from "./state.ts";
@@ -421,6 +422,31 @@ export const archipelagoHandleMission = (
     }
     return true;
 };
+
+/** Called when a junction task's reward is claimed. Returns whether it was a check, replacing the vanilla reward. */
+export const archipelagoOnJunctionChallenge = (
+    inventory: Pick<TInventoryDatabaseDocument, "accountOwnerId">,
+    challenge: string
+): boolean => {
+    if (!archipelagoActive()) {
+        return false;
+    }
+    bindAccount(inventory.accountOwnerId);
+    const id = Object.entries(patch!.locations).find(
+        ([, { trigger }]) => trigger.kind == "junction_challenge" && trigger.challenge == challenge
+    )?.[0];
+    if (id === undefined) {
+        return false;
+    }
+    reportCheck(Number(id));
+    return true;
+};
+
+/** The items completing a junction gives, without those the multiworld replaces. */
+export const archipelagoJunctionRewards = (items: readonly string[]): string[] =>
+    archipelagoActive() && Object.values(patch!.locations).some(({ trigger }) => trigger.kind == "junction_challenge")
+        ? keptJunctionRewards(items)
+        : [...items];
 
 /** The location for finishing all three missions of an Archimedea, if this patch has one. */
 export const archimedeaLocationId = (

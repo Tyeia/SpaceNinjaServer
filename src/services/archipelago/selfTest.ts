@@ -5,7 +5,14 @@ import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/in
 import { applyInventoryGrant, archimedeaLocationId, checkRewards, checksDuringMission } from "./archipelagoService.ts";
 import { applyPatchToConfigFile, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch } from "./patchFile.ts";
-import { completionLocations, encounterLocations, isQuestAccessInPool, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
+import {
+    completionLocations,
+    encounterLocations,
+    isQuestAccessInPool,
+    keptJunctionRewards,
+    isWithheldQuestItem,
+    stageLocations
+} from "./questChecks.ts";
 import { readZipEntries } from "./zipReader.ts";
 
 // A zip made by Python's zipfile: archipelago.json and slot.json deflated, stored.txt stored.
@@ -150,6 +157,11 @@ export const selfTestArchipelago = (): boolean => {
     if (item?.[0].att?.[0] != "/Lotus/Powersuits/Foo") {
         return fail("item grant did not attach the item to the message");
     }
+    const junctionItems = ["/Lotus/StoreItems/Types/Recipes/Weapons/A", "/Lotus/StoreItems/Types/Keys/B"];
+    if (keptJunctionRewards(junctionItems).join() != junctionItems[1]) {
+        return fail("junction rewards are filtered wrongly");
+    }
+
     const pool = { "1": { name: "Foo", grant: { kind: "quest_access" as const, quest: "/Lotus/Foo" } } };
     if (!isQuestAccessInPool(pool, "/Lotus/Foo") || isQuestAccessInPool(pool, "/Lotus/Bar")) {
         return fail("quest access in the pool is detected wrongly");
@@ -187,7 +199,10 @@ export const selfTestArchipelago = (): boolean => {
     const asLocations = found as unknown as Parameters<typeof encounterLocations>[0];
     if (
         !same(encounterLocations(asLocations, "/Lotus/Foo"), "4") ||
-        !same(completionLocations(asLocations, "/Lotus/Foo", () => true), "4") ||
+        !same(
+            completionLocations(asLocations, "/Lotus/Foo", () => true),
+            "4"
+        ) ||
         !same(encounterLocations(asLocations, "/Lotus/Bar"), "")
     ) {
         return fail("the unlock of a quest found in the world is wrong");

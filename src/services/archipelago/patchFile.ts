@@ -18,7 +18,8 @@ export type TApTrigger =
     | { kind: "archimedea"; type: "lab" | "hex"; elite: boolean }
     | { kind: "quest_reward"; quest: string; type: string; trigger: string }
     | { kind: "quest_unlock"; target: string; sources: string[] }
-    | { kind: "tutorial_gear"; slot: string };
+    | { kind: "tutorial_gear"; slot: string }
+    | { kind: "junction_challenge"; challenge: string };
 
 export interface IApPatchItem {
     name: string;
