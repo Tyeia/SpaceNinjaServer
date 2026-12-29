@@ -5,7 +5,7 @@ import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/in
 import { applyInventoryGrant, archimedeaLocationId, checkRewards, checksDuringMission } from "./archipelagoService.ts";
 import { applyPatchToConfigFile, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch } from "./patchFile.ts";
-import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
+import { completionLocations, isWithheldQuestItem, questItemLocations, stageLocations } from "./questChecks.ts";
 import { readZipEntries } from "./zipReader.ts";
 
 // A zip made by Python's zipfile: archipelago.json and slot.json deflated, stored.txt stored.
@@ -186,6 +186,9 @@ export const selfTestArchipelago = (): boolean => {
         isWithheldQuestItem(locations, other, "/Lotus/Types/Blueprint")
     ) {
         return fail("the wrong quest items are withheld");
+    }
+    if (questItemLocations(locations, quest, "/Lotus/StoreItems/Types/Blueprint").length != 1) {
+        return fail("a quest item does not map to its location");
     }
     // Archimedeas: only the third mission counts, and Deep, Temporal and Elite are told apart
     const archimedeas = {

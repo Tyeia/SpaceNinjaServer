@@ -16,7 +16,7 @@ import { ArchipelagoClient } from "./client.ts";
 import type { IApConnected, IApReceivedItem } from "./client.ts";
 import { applyPatchToConfigFile, findPatchPath, loadPatch, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch, IApPatchItem, TApGrant } from "./patchFile.ts";
-import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
+import { completionLocations, isWithheldQuestItem, questItemLocations, stageLocations } from "./questChecks.ts";
 import { deleteState, loadState, saveState } from "./state.ts";
 import type { IUnshownCheck } from "./state.ts";
 import type { IArchipelagoState } from "./state.ts";
@@ -511,6 +511,32 @@ export const archipelagoWithholdsQuestItem = (questKey: string, itemType: string
     }
     logger.debug(`Archipelago: ${questKey} does not give ${itemType}; it is in the multiworld`);
     return true;
+};
+
+/**
+ * The attachments of a quest message: each item that is in the multiworld is replaced by the display items of its
+ * locations, and their checks are sent now. A quest unlock with other quests still to be completed is only shown.
+ */
+export const archipelagoQuestAttachments = (
+    inventory: Pick<TInventoryDatabaseDocument, "accountOwnerId" | "QuestKeys" | "MiscItems">,
+    questKey: string,
+    attachments: readonly string[]
+): string[] => {
+    if (!archipelagoActive()) {
+        return [...attachments];
+    }
+    bindAccount(inventory.accountOwnerId);
+    const isCompleted = (key: string): boolean => inventory.QuestKeys.some(q => q.ItemType == key && q.Completed);
+    const sendable = new Set(completionLocations(patch!.locations, questKey, isCompleted));
+    const result = attachments.flatMap(item => {
+        const ids = questItemLocations(patch!.locations, questKey, item);
+        if (!ids.length) {
+            return [item];
+        }
+        reportQuestChecks(ids.filter(id => sendable.has(id)));
+        return checkRewards(patch!.locations, ids, inventory);
+    });
+    return [...new Set(result)];
 };
 
 /** Called when the items of a quest stage are given out. */
