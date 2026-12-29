@@ -1,4 +1,5 @@
 import { getJSONfromString } from "../../helpers/stringHelpers.ts";
+import { archipelagoOnJunctionChallenge } from "../../services/archipelago/archipelagoService.ts";
 import { combineInventoryChanges, getInventory } from "../../services/inventoryService.ts";
 import { getAccountIdForRequest } from "../../services/loginService.ts";
 import { handleStoreItemAcquisition } from "../../services/purchaseService.ts";
@@ -21,7 +22,8 @@ export const claimJunctionChallengeRewardController: RequestHandler = async (req
     inventory.ClaimedJunctionChallengeRewards.push(data.Challenge);
     const challengeMeta = Object.entries(ExportChallenges).find(arr => arr[0].endsWith("/" + data.Challenge))![1];
     const inventoryChanges = {};
-    for (const reward of challengeMeta.countedRewards!) {
+    const rewards = archipelagoOnJunctionChallenge(inventory, data.Challenge) ? [] : challengeMeta.countedRewards!;
+    for (const reward of rewards) {
         combineInventoryChanges(
             inventoryChanges,
             (await handleStoreItemAcquisition(reward.StoreItem, inventory, reward.ItemCount, undefined, true))

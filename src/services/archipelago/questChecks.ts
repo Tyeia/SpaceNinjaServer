@@ -83,3 +83,10 @@ export const isWithheldQuestItem = (locations: TLocations, questKey: string, ite
  */
 export const isQuestAccessInPool = (items: Record<string, IApPatchItem>, questKey: string): boolean =>
     Object.values(items).some(({ grant }) => grant.kind == "quest_access" && grant.quest == questKey);
+
+/**
+ * What completing a junction still gives when its rewards are randomized: everything but blueprints and weapons. Quest
+ * keys stay in the list, as trying to give one is how its unlock check is found.
+ */
+export const keptJunctionRewards = (items: readonly string[]): string[] =>
+    items.filter(item => !item.includes("/Types/Recipes/") && !item.includes("/Weapons/Tenno/"));
