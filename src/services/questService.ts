@@ -27,6 +27,7 @@ import { BV_LATEST } from "../constants/gameVersions.ts";
 import {
     archipelagoOnQuestCompleted,
     archipelagoOnQuestStage,
+    archipelagoQuestAttachments,
     archipelagoWithholdsQuestItem
 } from "./archipelago/archipelagoService.ts";
 
@@ -455,9 +456,9 @@ export const giveKeyChainMessage = async (
         keyChainMessage.countedAtt = [];
     }
 
-    keyChainMessage.att = keyChainMessage.att?.filter(
-        item => !archipelagoWithholdsQuestItem(keyChainInfo.KeyChain, item)
-    );
+    if (keyChainMessage.att) {
+        keyChainMessage.att = archipelagoQuestAttachments(inventory, keyChainInfo.KeyChain, keyChainMessage.att);
+    }
 
     if (sendMessage) {
         await createMessage(inventory.accountOwnerId, [keyChainMessage]);

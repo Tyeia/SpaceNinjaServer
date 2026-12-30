@@ -45,20 +45,26 @@ export const completionLocations = (
         .map(([id]) => Number(id));
 
 /**
- * Whether the quest must not give this item: a completion reward that is in the multiworld's pool, or the key (or the
- * email that hands out the key) of a quest whose unlock is a check. Items given at a stage are not withheld, because
- * the quest often needs them to continue.
+ * The locations that hold an item the quest would give: a completion reward that is in the multiworld's pool, or the key
+ * (or the email that hands out the key) of a quest whose unlock is a check. Items given at a stage are not counted,
+ * because the quest often needs them to continue.
  */
-export const isWithheldQuestItem = (locations: TLocations, questKey: string, itemType: string): boolean => {
+export const questItemLocations = (locations: TLocations, questKey: string, itemType: string): number[] => {
     const type = normalize(itemType);
-    return Object.values(locations).some(({ trigger }) => {
-        if (trigger.kind == "quest_reward") {
-            return trigger.quest == questKey && trigger.trigger == "completion" && trigger.type == type;
-        }
-        return (
-            trigger.kind == "quest_unlock" &&
-            trigger.sources.includes(questKey) &&
-            (type == trigger.target || (type.endsWith("EmailItem") && folder(type) == folder(trigger.target)))
-        );
-    });
+    return Object.entries(locations)
+        .filter(([, { trigger }]) => {
+            if (trigger.kind == "quest_reward") {
+                return trigger.quest == questKey && trigger.trigger == "completion" && trigger.type == type;
+            }
+            return (
+                trigger.kind == "quest_unlock" &&
+                trigger.sources.includes(questKey) &&
+                (type == trigger.target || (type.endsWith("EmailItem") && folder(type) == folder(trigger.target)))
+            );
+        })
+        .map(([id]) => Number(id));
 };
+
+/** Whether the quest must not give this item, because the multiworld does. */
+export const isWithheldQuestItem = (locations: TLocations, questKey: string, itemType: string): boolean =>
+    questItemLocations(locations, questKey, itemType).length > 0;

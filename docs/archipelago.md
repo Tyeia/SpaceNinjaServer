@@ -38,8 +38,9 @@ account.
 - **Checks:** clearing a node (normal missions, not Steel Path yet) sends its check.
 - **Quest checks:** completion rewards are sent as checks and not given. Rewards from the middle of a quest are sent as
   checks but still given, because the quest often needs them to continue. Completing a quest also sends the check for
-  each quest it would unlock (once every quest needed for it is done), and that quest is not handed out. Rewards that
-  only arrive as attachments of a quest's inbox messages are not locations yet.
+  each quest it would unlock (once every quest needed for it is done), and that quest is not handed out. In a quest's inbox
+  messages, an item that is a location is replaced by that location's item, and the check is sent when the message
+  arrives.
 - **Items:** received items are applied in order and remembered, so a restart never gives one twice. Items that are
   things (Warframes, weapons, blueprints, mods, medallions, resources) arrive as an inbox message with attachments,
   and you get them when you open the message. Junction activations, quest access, Orbiter segments and Endo are applied
