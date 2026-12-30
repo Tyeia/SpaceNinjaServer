@@ -17,6 +17,7 @@ import type {
     IShipCustomization
 } from "./commonInventoryTypes.ts";
 import type { IFingerprintStat } from "../../helpers/rivenHelper.ts";
+import type { TDailyAffiliationKey } from "../../helpers/dailyAffiliationHelpers.ts";
 import type { IOrbiterClient } from "../personalRoomsTypes.ts";
 import type { ICountedStoreItem } from "warframe-public-export-plus";
 import type {
@@ -174,6 +175,7 @@ export interface IInventoryDatabase
             | "FocusLoadouts"
             | "ChallengeInstanceStates"
             | "PeriodicMissionCompletions"
+            | "Missions"
             | "FusionTreasures"
             | "PendingTrades"
             | "StepSequencers"
@@ -202,6 +204,7 @@ export interface IInventoryDatabase
     Created: Date;
     CurrentLoadOutIds: Types.ObjectId[];
     TrainingDate: Date;
+    Missions: IMissionDatabase[];
     LoadOutPresets: Types.ObjectId; // LoadOutPresets changed from ILoadOutPresets to Types.ObjectId for population
     //Mailbox?: IMailboxDatabase;
     GuildId: Types.ObjectId | undefined;
@@ -381,22 +384,7 @@ export const eLegacyLoadoutSlot = {
     SPACE_MELEE: 8
 } as const;
 
-export interface IDailyAffiliations {
-    DailyAffiliation: number;
-    DailyAffiliationPvp: number;
-    DailyAffiliationLibrary: number;
-    DailyAffiliationCetus: number;
-    DailyAffiliationQuills: number;
-    DailyAffiliationSolaris: number;
-    DailyAffiliationVentkids: number;
-    DailyAffiliationVox: number;
-    DailyAffiliationEntrati: number;
-    DailyAffiliationNecraloid: number;
-    DailyAffiliationZariman: number;
-    DailyAffiliationKahl: number;
-    DailyAffiliationCavia: number;
-    DailyAffiliationHex: number;
-}
+export type IDailyAffiliations = Record<TDailyAffiliationKey, number>;
 
 type InventoryClientEquipment = {
     [_ in TEquipmentKey]: IEquipmentClient[];
@@ -446,6 +434,7 @@ export interface IInventoryClient
     RawUpgrades: IRawUpgrade[];
     ReceivedStartingGear: boolean;
     Ships: IShipInventory[];
+    ActiveShipId?: IOid; // SNS specific field, only provided to webui
     QuestKeys: IQuestKeyClient[];
     ActiveQuest: string;
     FlavourItems: IFlavourItem[];
@@ -500,7 +489,7 @@ export interface IInventoryClient
     Wishlist: string[];
     Alignment?: IAlignment;
     CompletedSorties: string[];
-    LastSortieReward?: ILastSortieRewardClient[];
+    LastSortieReward?: ILastSortieRewardClient[] | ILastSortieRewardClient; // single object before U18.4.5
     LastLiteSortieReward?: ILastSortieRewardClient[];
     SortieRewardAttenuation?: IRewardAttenuation[];
     Drones: IDroneClient[];
@@ -516,6 +505,7 @@ export interface IInventoryClient
     HWIDProtectEnabled?: boolean;
     KubrowPetPrints: IKubrowPetPrintClient[];
     AlignmentReplay?: IAlignment;
+    IndifferenceReaction?: TIndifferenceReaction;
     PersonalGoalProgress?: IGoalProgressClient[];
     ThemeStyle: string;
     ThemeBackground: string;
@@ -629,6 +619,8 @@ export interface IWeeklyMissionChallengeInfo {
     ResetChallenges?: boolean;
     CompletedChallenges: string[];
 }
+
+export type TIndifferenceReaction = "IR_LOVE" | "IR_HATE";
 
 export interface IAlignment {
     Wisdom: number;
@@ -992,9 +984,10 @@ export interface IMissionDatabase {
     Tag: string;
     Completes: number;
     Tier?: number;
+    RewardsCooldownTime?: Date;
 }
 
-export interface IMission extends IMissionDatabase {
+export interface IMission extends Omit<IMissionDatabase, "RewardsCooldownTime"> {
     RewardsCooldownTime?: IMongoDate;
 }
 
@@ -1159,6 +1152,7 @@ export interface IRawUpgrade {
     ItemType: string;
     ItemCount: number;
     LastAdded?: IOidWithLegacySupport;
+    takenRivens?: number[]; // SNS-specific: Numbers of the riven mods already taken off this stack by clients older than U33.5
 }
 
 export interface ISeasonChallenge {
@@ -1353,6 +1347,7 @@ export interface IDialogueClient {
     AvailableGiftDate: IMongoDate;
     RankUpExpiry: IMongoDate;
     BountyChemExpiry: IMongoDate;
+    EventExpiry?: IMongoDate; // U41
     QueuedDialogues: string[];
     Gifts: IDialogueGift[];
     Booleans: string[];
@@ -1363,12 +1358,14 @@ export interface IDialogueClient {
 
 export interface IDialogueDatabase extends Omit<
     IDialogueClient,
-    "AvailableDate" | "AvailableGiftDate" | "RankUpExpiry" | "BountyChemExpiry"
+    "AvailableDate" | "AvailableGiftDate" | "RankUpExpiry" | "BountyChemExpiry" | "EventExpiry"
 > {
     AvailableDate: Date;
     AvailableGiftDate: Date;
     RankUpExpiry: Date;
     BountyChemExpiry: Date;
+    EventExpiry?: Date;
+    lastDateEmail?: Date; // SNS specific
 }
 
 export interface IDialogueGift {

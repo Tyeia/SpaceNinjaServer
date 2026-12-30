@@ -58,8 +58,7 @@
   "unfaithfulBugFixes": {
     "ignore1999LastRegionPlayed": false,
     "fixXtraCheeseTimer": false,
-    "useAnniversaryTagForOldGoals": true,
-    "giveBreedingGroundsRewardsAtSum": true
+    "useAnniversaryTagForOldGoals": true
   },
   "worldState": {
     "creditBoostMultiplier": 0,
@@ -77,9 +76,11 @@
     "vanguardVaultRelics": false,
     "wolfHunt": null,
     "orphixVenom": false,
+    "pyrusProject": false,
     "longShadow": false,
     "hallowedFlame": false,
     "anniversary": null,
+    "anniversaryYear": 2026,
     "hallowedNightmares": false,
     "hallowedNightmaresRewardsOverride": 0,
     "naberusNightsOverride": null,
@@ -99,6 +100,7 @@
     "starDaysAlerts2026Week4": false,
     "qtccAlerts": false,
     "destiny2TributeAlert": false,
+    "designCouncilChallenge1": false,
     "galleonOfGhouls": 0,
     "ghoulEmergenceOverride": null,
     "plagueStarOverride": null,
@@ -138,6 +140,23 @@
     "nightwaveOverride": "",
     "nightwaveEpisode": 1,
     "nightwaveExcludedChallenges": [],
+    "nightwaveWolfSpawnChance": 10,
+    "nightwaveWolfSpawnChanceBonus": 0,
+    "nightwaveWolfSpawnChanceBonusMinLevel": 0,
+    "nightwaveWolfFugitiveCount": 0,
+    "nightwaveFugitiveGroupSize": 1,
+    "nightwaveFugitiveSpawnInterval": 30,
+    "nightwaveFugitiveMinGap": 5,
+    "nightwaveFugitiveRewardMultiplier": 1,
+    "nightwaveZealotSpawnInterval": 30,
+    "nightwaveZealotMinGap": 5,
+    "nightwaveZealotRewardMultiplier": 1,
+    "nightwaveDevotedSpawnChance": 5,
+    "nightwaveGlassmakerFissureInterval": 30,
+    "nightwaveGlassmakerFissureMinGap": 5,
+    "nightwaveGlassmakerTargets": 5,
+    "nightwaveGlassmakerTargetsAtLevel100": 5,
+    "nightwaveInfestedInvasions": false,
     "allTheFissures": "",
     "classicAlerts": null,
     "varziaOverride": "",
@@ -146,7 +165,8 @@
     "communitySynthesisTarget": 0,
     "communitySynthesisProgress": 0,
     "snowdayShowdown": false,
-    "breedingGrounds": false
+    "breedingGrounds": false,
+    "hostileMergers": false
   },
   "serversideQualityOfLife": {
     "tutorialGivesStanceMods": null,

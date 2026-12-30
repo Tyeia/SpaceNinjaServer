@@ -1,3 +1,4 @@
+import { allDailyAffiliationKeys } from "../helpers/dailyAffiliationHelpers.ts";
 import type {
     IMissionReward as IMissionRewardExternal,
     IRegion,
@@ -10,11 +11,11 @@ import {
     ExportAnimals,
     ExportEnemies,
     ExportFusionBundles,
+    ExportGear,
     ExportRelics,
     ExportRewards,
     ExportRecipes,
-    ExportResources,
-    ExportUpgrades
+    ExportResources
 } from "warframe-public-export-plus";
 import type { IMissionInventoryUpdateRequest, IRewardInfo } from "../types/requestTypes.ts";
 import { logger } from "../utils/logger.ts";
@@ -22,6 +23,7 @@ import type { IRngResult } from "./rngService.ts";
 import { SRng, generateRewardSeed, getRandomElement, getRandomInt, getRandomReward } from "./rngService.ts";
 import type {
     IDailyAffiliations,
+    ILastSortieRewardDatabase,
     IMission,
     IWeeklyMissionChallengeInfo,
     TEquipmentKey
@@ -51,7 +53,6 @@ import {
     addShipDecorations,
     addSkin,
     addStanding,
-    allDailyAffiliationKeys,
     applyClientEquipmentUpdates,
     combineInventoryChanges,
     CurrencyType,
@@ -66,6 +67,7 @@ import {
     updateCurrency,
     updateEntratiVault,
     updateIncentiveStates,
+    takeUnfoldedRiven,
     updateSyndicate
 } from "./inventoryService.ts";
 import { addQuestKey, updateQuestKey } from "./questService.ts";
@@ -80,6 +82,9 @@ import {
     getLevelKeyRewards,
     getMissionDeck,
     getRegion,
+    getSortieRewards,
+    getSortieRewardsManifest,
+    getUpgrade,
     supplementalRecipes,
     toStoreItem
 } from "./itemDataService.ts";
@@ -102,22 +107,23 @@ import {
 } from "../helpers/nemesisHelpers.ts";
 import { Loadout } from "../models/inventoryModels/loadoutModel.ts";
 import {
-    addInvasionProgress,
-    getInvasionByOid,
     getLiteSortie,
+    getLegacySortie,
     getSortie,
+    LEGACY_SORTIE_ASSASSINATION,
     getWorldState,
     populateConstructionEvents,
     idToBountyCycle,
-    idToDay,
     idToWeek,
     pushClassicBounties,
-    getAlertByOid
+    getAlertByOid,
+    getNodeFromGalleonRescueAlertOid
 } from "./worldStateService.ts";
 import { config, shouldDoServerQol } from "./configService.ts";
+import { unixTimesInMs } from "../constants/timeConstants.ts";
 import libraryDailyTasks from "../../static/fixed_responses/libraryDailyTasks.json" with { type: "json" };
 import type { IGoal, ISyndicateJob, ISyndicateMissionInfo } from "../types/worldStateTypes.ts";
-import { convertFromLegacyFingerprint, fromOid, toObjectId, toOid2 } from "../helpers/inventoryHelpers.ts";
+import { convertFromLegacyFingerprint, fromOid, idToDay, toObjectId, toOid2 } from "../helpers/inventoryHelpers.ts";
 import type { TAccountDocument } from "./loginService.ts";
 import type { ITypeCount } from "../types/commonTypes.ts";
 import type { IEquipmentClient } from "../types/equipmentTypes.ts";
@@ -125,8 +131,9 @@ import { Guild } from "../models/guildModel.ts";
 import { handleGuildGoalProgress } from "./guildService.ts";
 import { importLoadOutConfig } from "./importService.ts";
 import gameToBuildVersionInt from "../constants/gameToBuildVersionInt.ts";
-import { corpusDeathSquadInfo, grineerDeathSquadInfo } from "./invasionService.ts";
+import { getInvasionByOid, updateQualifyingInvasions } from "./invasionService.ts";
 import { libraryTargetToAvatar } from "../constants/synthesis.ts";
+import { nightwalkEmailItems } from "../constants/emailItems.ts";
 import { buildVersionToInt, wikiDateToBuildVersionInt } from "../helpers/versionHelper.ts";
 import baro from "../constants/baro.ts";
 import {
@@ -134,6 +141,16 @@ import {
     archipelagoHandleMission,
     archipelagoTakeCheckRewards
 } from "./archipelago/archipelagoService.ts";
+import { duviriBonusRewards, eDuviriTier } from "../constants/duviri.ts";
+
+const unpackDuviriTier = (T: number = 0): { tier: number; bonusTier: number } => {
+    const tier = T % 64;
+    // The Circuit sends the stage number instead of a bonus tier.
+    return {
+        tier,
+        bonusTier: tier == eDuviriTier.ENDLESS_INTRINSICS || tier == eDuviriTier.ENDLESS_BOON ? 0 : Math.trunc(T / 64)
+    };
+};
 
 const getRotations = async (
     rewardInfo: IRewardInfo,
@@ -150,7 +167,8 @@ const getRotations = async (
     }
 
     // For isleweaver, simply roll A & B. (https://onlyg.it/OpenWF/SpaceNinjaServer/issues/3182)
-    if (rewardInfo.T == 17 || rewardInfo.T == 19) {
+    const { tier } = unpackDuviriTier(rewardInfo.T);
+    if (tier == eDuviriTier.MURMURINVASIONFINAL_REWARDS || tier == eDuviriTier.STEELMURMURINVASIONFINAL_REWARDS) {
         return [0, 1];
     }
 
@@ -429,10 +447,22 @@ export const addMissionInventoryUpdates = async (
                         await ensureUserHasSteelPathRewards(inventory);
                     }
                 }
+                if (value.Completes && value.Tag in nightwalkEmailItems) {
+                    await addEmailItem(
+                        inventory,
+                        nightwalkEmailItems[value.Tag],
+                        {},
+                        buildVersion,
+                        gameToBuildVersionInt["44.1.4.1"] + 1
+                    );
+                }
                 break;
             case "CompletedAlerts":
-                if (value.indexOf("e1i03119f130000000000000") != -1) {
-                    addMissionComplete(inventory, { Tag: "SolNode12", Completes: 1 });
+                for (const alertId of value) {
+                    const node = getNodeFromGalleonRescueAlertOid(alertId);
+                    if (node) {
+                        addMissionComplete(inventory, { Tag: node, Completes: 1 });
+                    }
                 }
                 if (!inventory.alertsRepeatable) {
                     for (const alertId of value) {
@@ -459,21 +489,21 @@ export const addMissionInventoryUpdates = async (
             case "BonusMiscItems": {
                 const miscItems: ITypeCount[] = [];
                 const recipes: ITypeCount[] = [];
-                // Some old versions puts Recipes into MiscItems, so we need to separate them out to add them to the correct place
+                const consumables: ITypeCount[] = [];
+                // Some old versions puts Recipes and Consumables into MiscItems, so we need to separate them out to add them to the correct place
                 // https://onlyg.it/OpenWF/SpaceNinjaServer/issues/4019
                 for (const item of value) {
                     if (item.ItemType in ExportRecipes || item.ItemType in supplementalRecipes) {
                         recipes.push(item);
+                    } else if (item.ItemType in ExportGear) {
+                        consumables.push(item);
                     } else {
                         miscItems.push(item);
                     }
                 }
-                if (miscItems.length > 0) {
-                    addMiscItemsComplex(inventory, miscItems);
-                }
-                if (recipes.length > 0) {
-                    addRecipes(inventory, recipes);
-                }
+                addMiscItemsComplex(inventory, miscItems);
+                addRecipes(inventory, recipes);
+                addConsumables(inventory, consumables);
                 break;
             }
             case "Consumables":
@@ -652,6 +682,7 @@ export const addMissionInventoryUpdates = async (
                     }
                     const parsedFingerprint = JSON.parse(clientUpgrade.UpgradeFingerprint || "{}") as { lvl?: number };
                     if (id != "") {
+                        takeUnfoldedRiven(inventory, id);
                         const upgrade = inventory.Upgrades.id(id)!;
                         upgrade.UpgradeFingerprint = clientUpgrade.UpgradeFingerprint; // primitive way to copy over the riven challenge progress
                     } else if (parsedFingerprint.lvl) {
@@ -827,57 +858,7 @@ export const addMissionInventoryUpdates = async (
                 break;
             }
             case "InvasionProgress": {
-                for (const clientProgress of value) {
-                    const completion = await addInvasionProgress(fromOid(clientProgress._id), clientProgress.Delta);
-                    if (inventory.finishInvasionsInOneMission) {
-                        clientProgress.Delta *= 3;
-                        clientProgress.AttackerScore *= 3;
-                        clientProgress.DefenderScore *= 3;
-                    }
-                    const dbProgress = inventory.QualifyingInvasions.find(x =>
-                        x.invasionId.equals(fromOid(clientProgress._id))
-                    );
-                    if (dbProgress) {
-                        dbProgress.Delta += clientProgress.Delta;
-                        dbProgress.AttackerScore += clientProgress.AttackerScore;
-                        dbProgress.DefenderScore += clientProgress.DefenderScore;
-                        dbProgress.Completion = completion;
-                    } else {
-                        inventory.QualifyingInvasions.push({
-                            invasionId: new Types.ObjectId(fromOid(clientProgress._id)),
-                            Delta: clientProgress.Delta,
-                            AttackerScore: clientProgress.AttackerScore,
-                            DefenderScore: clientProgress.DefenderScore,
-                            Completion: completion
-                        });
-                    }
-                    const invasion = await getInvasionByOid(fromOid(clientProgress._id));
-                    if (invasion && invasion.Faction != "FC_INFESTATION") {
-                        const factionSidedWith = clientProgress.AttackerScore
-                            ? invasion.Faction
-                            : invasion.DefenderFaction;
-                        const info = factionSidedWith != "FC_GRINEER" ? grineerDeathSquadInfo : corpusDeathSquadInfo;
-                        if (!inventory[info.booleanKey] && !inventory.noDeathMarks) {
-                            const numberKey = info.numberKey;
-                            inventory[numberKey] ??= 0;
-                            inventory[numberKey] += clientProgress.AttackerScore + clientProgress.DefenderScore;
-                            if (inventory[numberKey] >= 5) {
-                                inventory[numberKey] = 0;
-                                const isRepeatMark = inventory[info.booleanKey] !== undefined;
-                                inventory[info.booleanKey] = true;
-                                await createMessage(inventory.accountOwnerId, [
-                                    {
-                                        sndr: info.inboxSender,
-                                        msg: isRepeatMark ? info.inboxMessageRepeat : info.inboxMessage,
-                                        sub: info.inboxTitle,
-                                        icon: info.inboxIcon,
-                                        highPriority: true
-                                    }
-                                ]);
-                            }
-                        }
-                    }
-                }
+                await updateQualifyingInvasions(buildVersion, inventory, value);
                 break;
             }
             case "CalendarProgress": {
@@ -1486,18 +1467,15 @@ export const addMissionRewards = async (
 
     //inventory change is what the client has not rewarded itself, also the client needs to know the credit changes for display
 
-    if (invasionProgress) {
-        for (const clientProgress of invasionProgress) {
-            const dbProgress = inventory.QualifyingInvasions.find(x =>
-                x.invasionId.equals(fromOid(clientProgress._id))
-            );
-            if (dbProgress) {
-                const run =
-                    (clientProgress.AttackerScore > clientProgress.DefenderScore
-                        ? dbProgress.AttackerScore
-                        : dbProgress.DefenderScore) - 1;
-                missionCompletionCredits += 1000 * Math.min(run, 10);
-            }
+    // Factions pay extra for repeated missions since U19
+    if (rewardInfo.invasionId && buildVersion >= gameToBuildVersionInt["19.0.0"]) {
+        const invasion = await getInvasionByOid(rewardInfo.invasionId);
+        const progress = inventory.QualifyingInvasions.find(x => x.invasionId.equals(rewardInfo.invasionId));
+        if (invasion && progress) {
+            const isAttacker = rewardInfo.invasionAllyFaction == invasion.Faction;
+            const missions = isAttacker ? progress.AttackerScore : progress.DefenderScore;
+            const previousMissions = invasionProgress ? missions - 1 : missions; // U20 and below count this mission later, via invasions.php
+            missionCompletionCredits += 1000 * Math.min(previousMissions, 10);
         }
     }
 
@@ -1568,6 +1546,17 @@ export const addMissionRewards = async (
     if (levelKeyName) {
         const fixedLevelRewards = getLevelKeyRewards(levelKeyName, buildVersion);
         logger.trace("fixedLevelRewards", fixedLevelRewards);
+        if (fixedLevelRewards.levelKeyRewards?.droptable?.startsWith("/Lotus/Types/Game/MissionDecks/RaidRewards/")) {
+            let mission = inventory.Missions.find(x => x.Tag == levelKeyName);
+            if (mission?.RewardsCooldownTime && mission.RewardsCooldownTime.getTime() > Date.now()) {
+                fixedLevelRewards.levelKeyRewards = { ...fixedLevelRewards.levelKeyRewards, droptable: undefined };
+            } else if (getMissionDeck(fixedLevelRewards.levelKeyRewards.droptable, buildVersion)) {
+                mission ??= inventory.Missions[inventory.Missions.push({ Tag: levelKeyName, Completes: 0 }) - 1];
+                mission.RewardsCooldownTime = new Date(
+                    (Math.trunc(Date.now() / unixTimesInMs.day) + 1) * unixTimesInMs.day
+                );
+            }
+        }
         if (fixedLevelRewards.levelKeyRewards) {
             missionCompletionCredits += await addFixedLevelRewards(
                 fixedLevelRewards.levelKeyRewards,
@@ -1711,9 +1700,10 @@ export const addMissionRewards = async (
                 inventory.EchoesHexConquestCacheScoreMission = score;
             }
         } else {
+            const labRewards = isU44_0 ? labConquestRewardsU44_0 : labConquestRewards;
             inventory.EntratiLabConquestCacheScoreMission ??= 0;
             if (score > inventory.EntratiLabConquestCacheScoreMission) {
-                for (const reward of isU44_0 ? labConquestRewardsU44_0 : labConquestRewards) {
+                for (const reward of labRewards) {
                     if (score >= reward.at && inventory.EntratiLabConquestCacheScoreMission < reward.at) {
                         const rolled = getRandomReward(reward.pool)!;
                         logger.debug(`rolled lab conquest reward for reaching ${reward.at} points`, rolled);
@@ -1724,6 +1714,14 @@ export const addMissionRewards = async (
                     }
                 }
                 inventory.EntratiLabConquestCacheScoreMission = score;
+            }
+            if (score >= labRewards[labRewards.length - 1].at) {
+                await addEmailItem(
+                    inventory,
+                    "/Lotus/Types/Items/EmailItems/MaxScoreConquestEmailItem",
+                    inventoryChanges,
+                    buildVersion
+                );
             }
         }
 
@@ -1916,7 +1914,10 @@ export const addMissionRewards = async (
             inventory,
             reward.ItemCount,
             undefined,
-            true
+            true,
+            undefined,
+            undefined,
+            buildVersion
         );
         //TODO: combineInventoryChanges improve type safety, merging 2 of the same item?
         //TODO: check for the case when two of the same item are added, combineInventoryChanges should merge them, but the client also merges them
@@ -1926,7 +1927,7 @@ export const addMissionRewards = async (
 
     inventory.RegularCredits += missionCompletionCredits;
 
-    const credits = await addCredits(account, inventory, {
+    const credits = await addCredits(account, buildVersion, inventory, {
         missionCompletionCredits,
         missionDropCredits: creditDrops ?? 0,
         rngRewardCredits: inventoryChanges.RegularCredits ?? 0
@@ -2032,7 +2033,7 @@ export const addMissionRewards = async (
         if (inventory.NemesisTaxedMiscItems) {
             for (const { ItemType, ItemCount } of inventory.NemesisTaxedMiscItems) {
                 RecoveredItemInfo.RecoveredMiscItems.push({ ItemType, ItemCount });
-                if (ItemType in ExportUpgrades) {
+                if (getUpgrade(ItemType)) {
                     addMods(inventory, [{ ItemType, ItemCount }]);
                 } else if (
                     ItemType in ExportResources &&
@@ -2264,6 +2265,7 @@ export const addMissionRewards = async (
 
 const addCredits = async (
     account: TAccountDocument,
+    buildVersion: number,
     inventory: TInventoryDatabaseDocument,
     {
         missionDropCredits,
@@ -2289,7 +2291,7 @@ const addCredits = async (
         finalCredits.CreditsBonus[1] *= 2;
     }
 
-    const totalCredits = finalCredits.MissionCredits[1] + finalCredits.CreditsBonus[1] + rngRewardCredits;
+    const totalCredits = missionDropCredits + finalCredits.CreditsBonus[1] + rngRewardCredits;
     finalCredits.TotalCredits = [totalCredits, totalCredits];
 
     if (config.worldState?.creditBoostMultiplier) {
@@ -2304,6 +2306,13 @@ const addCredits = async (
     if ((inventory.Boosters.find(x => x.ItemType == "/Lotus/Types/Boosters/CreditBlessing")?.ExpiryDate ?? 0) > now) {
         inventory.RegularCredits += finalCredits.TotalCredits[1] * 0.25;
         finalCredits.TotalCredits[1] += finalCredits.TotalCredits[1] * 0.25;
+    }
+
+    if (buildVersion < gameToBuildVersionInt["31.0.0"]) {
+        // These clients show CreditsBonus[1] + MissionCredits instead of TotalCredits, so both need to include boosters.
+        const multiplier = totalCredits ? finalCredits.TotalCredits[1] / totalCredits : 1;
+        finalCredits.MissionCredits = Math.trunc(missionDropCredits * multiplier);
+        finalCredits.CreditsBonus[1] = Math.trunc(finalCredits.TotalCredits[1]) - finalCredits.MissionCredits;
     }
 
     return finalCredits;
@@ -2397,6 +2406,17 @@ function getLevelCreditRewards(node: Partial<IRegion>): number | undefined {
     //TODO: get dark sektor fixed credit rewards and railjack bonus
 }
 
+// Between U18.4.5 and U19, all other sortie rewards could only be received once per season.
+const repeatableSortieRewards = [
+    "/Lotus/StoreItems/Upgrades/Mods/Fusers/RareLvl5ModFuser",
+    "/Lotus/StoreItems/Upgrades/Mods/FusionBundles/RareLvl5FusionBundle",
+    "/Lotus/StoreItems/Upgrades/Mods/FusionBundles/RareFusionBundle",
+    "/Lotus/StoreItems/Types/Recipes/Components/OrokinReactorBlueprint",
+    "/Lotus/StoreItems/Types/Recipes/Components/OrokinCatalystBlueprint",
+    "/Lotus/StoreItems/Upgrades/Mods/Fusers/LegendaryModFuser",
+    "/Lotus/StoreItems/Types/Items/MiscItems/UtilityUnlocker"
+];
+
 async function getRandomMissionDrops(
     buildVersion: number,
     inventory: TInventoryDatabaseDocument,
@@ -2454,20 +2474,36 @@ async function getRandomMissionDrops(
             inventory.LastLiteSortieReward = [
                 {
                     SortieId: new Types.ObjectId(sortieId),
-                    StoreItem: drop.type,
+                    StoreItem: drop.itemCount > 1 ? drop.type + drop.itemCount : drop.type,
                     Manifest: "/Lotus/Types/Game/MissionDecks/ArchonSortieRewards"
                 }
             ];
         } else {
-            const drop = getRandomRewardByChance(ExportRewards["/Lotus/Types/Game/MissionDecks/SortieRewards"][0])!;
-            drops.push({ StoreItem: drop.type, ItemCount: drop.itemCount });
+            const manifest = getSortieRewardsManifest(buildVersion);
+            const pool = getSortieRewards(buildVersion);
+            let drop = getRandomRewardByChance(pool)!;
+            let receivedThisSeason: ILastSortieRewardDatabase[] = [];
+            if (buildVersion >= gameToBuildVersionInt["18.4.5"] && buildVersion < gameToBuildVersionInt["19.0.0"]) {
+                receivedThisSeason = (inventory.LastSortieReward ?? []).filter(
+                    x => x.Manifest == manifest && !repeatableSortieRewards.some(y => x.StoreItem.startsWith(y))
+                );
+                if (receivedThisSeason.some(x => x.StoreItem == drop.type)) {
+                    drop = getRandomRewardByChance(pool.filter(x => x.itemCount > 1))!;
+                }
+            }
+            // These clients expect the bare type even if there's more than one.
+            const omitCount =
+                buildVersion < gameToBuildVersionInt["18.4.5"] ||
+                (buildVersion >= gameToBuildVersionInt["18.18.0"] && buildVersion < gameToBuildVersionInt["19.0.0"]);
             inventory.LastSortieReward = [
+                ...receivedThisSeason,
                 {
                     SortieId: new Types.ObjectId(sortieId),
-                    StoreItem: drop.type,
-                    Manifest: "/Lotus/Types/Game/MissionDecks/SortieRewards"
+                    StoreItem: drop.itemCount > 1 && !omitCount ? drop.type + drop.itemCount : drop.type,
+                    Manifest: manifest
                 }
             ];
+            drops.push({ StoreItem: drop.type, ItemCount: drop.itemCount });
         }
     }
     if (RewardInfo.periodicMissionTag?.startsWith("HardDaily")) {
@@ -2490,6 +2526,7 @@ async function getRandomMissionDrops(
     const region = await getRegion(RewardInfo.node, buildVersion);
     if (region) {
         let rewardManifests: readonly string[];
+        const { tier: duviriTier, bonusTier: duviriBonusTier } = unpackDuviriTier(RewardInfo.T);
         if (RewardInfo.periodicMissionTag == "EliteAlert" || RewardInfo.periodicMissionTag == "EliteAlertB") {
             rewardManifests = ["/Lotus/Types/Game/MissionDecks/EliteAlertMissionRewards/EliteAlertMissionRewards"];
         } else if (
@@ -2499,6 +2536,9 @@ async function getRandomMissionDrops(
         ) {
             // Invasion assassination has Phorid has the boss who should drop Nyx parts
             rewardManifests = ["/Lotus/Types/Game/MissionDecks/BossMissionRewards/NyxRewards"];
+        } else if (RewardInfo.alertId || RewardInfo.invasionId) {
+            // Alerts and invasions only give their own reward.
+            rewardManifests = [];
         } else if (RewardInfo.sortieId) {
             // Sortie mission types differ from the underlying node and hence also don't give rewards from the underlying nodes.
             // Assassinations in non-lite sorties are an exception to this.
@@ -2506,8 +2546,13 @@ async function getRandomMissionDrops(
                 const arr = RewardInfo.sortieId.split("_");
                 let giveNodeReward = false;
                 if (arr[1] != "Lite") {
-                    const sortie = getSortie(idToDay(arr[1]), buildVersion);
-                    giveNodeReward = sortie.Variants.find(x => x.node == arr[0])!.missionType == "MT_ASSASSINATION";
+                    const day = idToDay(arr[1]);
+                    giveNodeReward =
+                        buildVersion < gameToBuildVersionInt["19.13.0"]
+                            ? getLegacySortie(day, buildVersion).Variants.find(x => x.node == arr[0])?.missionIndex ==
+                              LEGACY_SORTIE_ASSASSINATION
+                            : getSortie(day, buildVersion).Variants.find(x => x.node == arr[0])!.missionType ==
+                              "MT_ASSASSINATION";
                 }
                 rewardManifests = giveNodeReward ? region.rewardManifests : [];
             } else {
@@ -2516,7 +2561,7 @@ async function getRandomMissionDrops(
         } else if (RewardInfo.node == "SolNode257") {
             //  The Perita Rebellion Hard mode "The Guilty" drops a random Tektolyst Artifact Arcane as same as Dactolyst rotations C
             rewardManifests = ["/Lotus/Types/Game/MissionDecks/TauMissionRewards/OldPeaceTwelveRewardsDactolyst"];
-        } else if (RewardInfo.T == 13) {
+        } else if (duviriTier == eDuviriTier.WARFRAME_STATIC_ARENA) {
             // Undercroft extra/side portal (normal mode), gives 1 Pathos Clamp + Duviri Arcane.
             drops.push({
                 StoreItem: "/Lotus/StoreItems/Types/Gameplay/Duviri/Resource/DuviriDragonDropItem",
@@ -2525,43 +2570,29 @@ async function getRandomMissionDrops(
             rewardManifests = [
                 "/Lotus/Types/Game/MissionDecks/DuviriEncounterRewards/DuviriStaticUndercroftResourceRewards"
             ];
-        } else if (RewardInfo.T == 14) {
-            // Undercroft extra/side portal (steel path), gives 3 Pathos Clamps + Eidolon Arcane.
+        } else if (duviriTier == eDuviriTier.STEELPATHWARFRAME_STATIC_ARENA) {
+            // Undercroft extra/side portal (steel path), gives 3 Pathos Clamps + 2 Steel Essence + Eidolon Arcane.
             drops.push({
                 StoreItem: "/Lotus/StoreItems/Types/Gameplay/Duviri/Resource/DuviriDragonDropItem",
                 ItemCount: 3
             });
+            drops.push({
+                StoreItem: "/Lotus/StoreItems/Types/Items/MiscItems/SteelEssence",
+                ItemCount: 2
+            });
             rewardManifests = [
                 "/Lotus/Types/Game/MissionDecks/DuviriEncounterRewards/DuviriSteelPathStaticUndercroftResourceRewards"
             ];
-        } else if (RewardInfo.T == 15) {
-            rewardManifests = [
-                mission?.Tier == 1
-                    ? "/Lotus/Types/Game/MissionDecks/DuviriEncounterRewards/DuviriKullervoSteelPathRNGRewards"
-                    : "/Lotus/Types/Game/MissionDecks/DuviriEncounterRewards/DuviriKullervoNormalRNGRewards"
-            ];
-        } else if (RewardInfo.T == 17) {
+        } else if (duviriTier == eDuviriTier.MURMURINVASIONFINAL_REWARDS) {
             if (mission?.Tier == 1) {
                 logger.warn(`non-steel path duviri murmur tier used on steel path?!`);
-            }
-            if (config.worldState?.eightClaw) {
-                drops.push({
-                    StoreItem: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
-                    ItemCount: 10
-                });
             }
             drops.push({
                 StoreItem: "/Lotus/StoreItems/Types/Gameplay/Duviri/Resource/DuviriDragonDropItem",
                 ItemCount: 10
             });
             rewardManifests = ["/Lotus/Types/Game/MissionDecks/DuviriEncounterRewards/DuviriMurmurFinalChestRewards"];
-        } else if (RewardInfo.T == 19) {
-            if (config.worldState?.eightClaw) {
-                drops.push({
-                    StoreItem: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
-                    ItemCount: 15
-                });
-            }
+        } else if (duviriTier == eDuviriTier.STEELMURMURINVASIONFINAL_REWARDS) {
             drops.push({
                 StoreItem: "/Lotus/StoreItems/Types/Gameplay/Duviri/Resource/DuviriDragonDropItem",
                 ItemCount: 15
@@ -2569,18 +2600,24 @@ async function getRandomMissionDrops(
             rewardManifests = [
                 "/Lotus/Types/Game/MissionDecks/DuviriEncounterRewards/DuviriMurmurFinalSteelChestRewards"
             ];
-        } else if (
-            RewardInfo.T == 70 ||
-            RewardInfo.T == 6 // https://onlyg.it/OpenWF/SpaceNinjaServer/issues/2526
-        ) {
-            // Orowyrm chest, gives 10 Pathos Clamps, or 15 on Steel Path.
+        } else if (duviriTier == eDuviriTier.DRAGON || duviriTier == eDuviriTier.STEELDRAGON) {
+            // Orowyrm chest, gives 10 Pathos Clamps, or 15 + 5 Steel Essence on Steel Path.
             drops.push({
                 StoreItem: "/Lotus/StoreItems/Types/Gameplay/Duviri/Resource/DuviriDragonDropItem",
-                ItemCount: mission?.Tier == 1 ? 15 : 10
+                ItemCount: duviriTier == eDuviriTier.STEELDRAGON ? 15 : 10
             });
+            if (duviriTier == eDuviriTier.STEELDRAGON) {
+                drops.push({
+                    StoreItem: "/Lotus/StoreItems/Types/Items/MiscItems/SteelEssence",
+                    ItemCount: 5
+                });
+            }
             rewardManifests = [];
         } else {
             rewardManifests = region.rewardManifests;
+        }
+        if (duviriBonusTier in duviriBonusRewards) {
+            rewardManifests = [...rewardManifests, duviriBonusRewards[duviriBonusTier]];
         }
 
         let rotations: number[] = [];
@@ -2630,6 +2667,8 @@ async function getRandomMissionDrops(
                 }
             }
         } else if (RewardInfo.challengeMissionId) {
+            const [syndicateTag, tierStr, , manifestTag] = RewardInfo.challengeMissionId.split("_");
+            const tauFornaxLocation = manifestTag == "Docks" ? "Dock" : manifestTag;
             const rewardTables: Record<string, string[]> = {
                 EntratiLabSyndicate: [
                     "/Lotus/Types/Game/MissionDecks/EntratiLabJobMissionReward/TierATableRewards",
@@ -2653,12 +2692,18 @@ async function getRandomMissionDrops(
                     "/Lotus/Types/Game/MissionDecks/1999MissionRewards/TierEBountyRewards",
                     "/Lotus/Types/Game/MissionDecks/1999MissionRewards/TierFBountyRewards",
                     "/Lotus/Types/Game/MissionDecks/1999MissionRewards/InfestedLichBountyRewards"
+                ],
+                TauFornaxSyndicate: [
+                    `/Lotus/Types/Game/MissionDecks/TauFornaxMissionRewards/${tauFornaxLocation}TierABountyRewards`,
+                    `/Lotus/Types/Game/MissionDecks/TauFornaxMissionRewards/${tauFornaxLocation}TierBBountyRewards`,
+                    `/Lotus/Types/Game/MissionDecks/TauFornaxMissionRewards/${tauFornaxLocation}TierCBountyRewards`,
+                    `/Lotus/Types/Game/MissionDecks/TauFornaxMissionRewards/${tauFornaxLocation}TierDBountyRewards`,
+                    "/Lotus/Types/Game/MissionDecks/TauFornaxMissionRewards/TauFornaxInitiationRewards",
+                    "/Lotus/Types/Game/MissionDecks/TauFornaxMissionRewards/TauFornaxInitiationRewards"
                 ]
             };
 
-            const [syndicateTag, tierStr] = RewardInfo.challengeMissionId.split("_");
             const tier = Number(tierStr);
-
             const rewardTable = rewardTables[syndicateTag][tier];
 
             if (rewardTable) {
@@ -2868,7 +2913,7 @@ async function getRandomMissionDrops(
             }
         }
 
-        if (RewardInfo.nightmareMode) {
+        if (RewardInfo.nightmareMode && !RewardInfo.alertId) {
             // Pre-U19 nightmare mode used a single combined pool without A/B/C rotations
             // In U19, Chilling Reload, Drifting Contact, and Streamlined Form were added
             // and the rewards were split into A/B/C pools

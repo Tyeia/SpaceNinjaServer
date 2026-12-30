@@ -1,5 +1,7 @@
+import crypto from "node:crypto";
 import type { TInventoryDatabaseDocument } from "../models/inventoryModels/inventoryModel.ts";
 import { Inventory } from "../models/inventoryModels/inventoryModel.ts";
+import { standingLimitBinToInventoryKey } from "../helpers/dailyAffiliationHelpers.ts";
 import { config, shouldDoServerQol } from "./configService.ts";
 import { Types } from "mongoose";
 import type { IInventoryChanges, IBinChanges, IAffiliationMods } from "../types/purchaseTypes.ts";
@@ -12,7 +14,6 @@ import type {
     IWeaponSkinClient,
     TEquipmentKey,
     IFusionTreasure,
-    IDailyAffiliations,
     ILibraryDailyTaskInfo,
     IDroneClient,
     IUpgradeClient,
@@ -46,6 +47,7 @@ import {
     getPowerSuit,
     getSyndicate,
     getCreditBundle,
+    getFusionPoints,
     supplementalKeys,
     supplementalRecipes,
     supplementalUpgrades,
@@ -55,6 +57,7 @@ import {
     foldedFusionCoreTypes,
     unfoldedFusionCoreTypes
 } from "./itemDataService.ts";
+import { hexDateEmailItems, triadDateEmailItems } from "../constants/emailItems.ts";
 import type { IFlavourItem, IItemConfig, IItemConfigDatabase } from "../types/inventoryTypes/commonInventoryTypes.ts";
 import type { IDefaultUpgrade, IRegion, ISentinel, TStandingLimitBin } from "warframe-public-export-plus";
 import {
@@ -67,7 +70,6 @@ import {
     ExportEmailItems,
     ExportEnemies,
     ExportFlavour,
-    ExportFusionBundles,
     ExportGear,
     ExportKeys,
     ExportRailjackWeapons,
@@ -136,6 +138,7 @@ import type { ITypeCount } from "../types/commonTypes.ts";
 import type { TLoadoutDatabaseDocument } from "../models/inventoryModels/loadoutModel.ts";
 import gameToBuildVersion from "../constants/gameToBuildVersion.ts";
 import gameToBuildVersionInt from "../constants/gameToBuildVersionInt.ts";
+import { createVeiledRivenFingerprint, rivenRawToRealWeighted, rivenRealToRaw } from "../helpers/rivenHelper.ts";
 import suitDefaultUpgrades from "../constants/suitDefaultUpgrades.ts";
 import kuriaMessage50 from "../../static/fixed_responses/kuriaMessages/fiftyPercent.json" with { type: "json" };
 import kuriaMessage75 from "../../static/fixed_responses/kuriaMessages/seventyFivePercent.json" with { type: "json" };
@@ -283,7 +286,6 @@ export const createInventory = async (
         await addItem(inventory, "/Lotus/Types/Friendly/PlayerControllable/Weapons/DuviriDualSwords");
 
         if (config.skipTutorial) {
-            inventory.MadeStoryModeDecision = true;
             inventory.PlayedParkourTutorial = true;
             const startingGear = await addStartingGear(inventory);
             if (archipelagoActive()) {
@@ -343,8 +345,11 @@ export const addStartingGear = async (
     buildVersion: number = BV_LATEST,
     startingGear?: Partial<TPartialStartingGear>
 ): Promise<IInventoryChanges> => {
+    if (buildVersion >= gameToBuildVersionInt["14.0.0"]) {
+        inventory.MadeStoryModeDecision = true;
+    }
     if (inventory.ReceivedStartingGear) {
-        throw new Error(`account has already received starting gear`);
+        return {};
     }
     inventory.ReceivedStartingGear = true;
 
@@ -787,6 +792,15 @@ export const addItem = async (
                 RawUpgrades: changes
             };
         }
+        if (!targetFingerprint) {
+            // Drop tables before U32 directly refer to the real riven types.
+            typeName = rivenRealToRaw[typeName] ?? typeName;
+        }
+        if (typeName in rivenRawToRealWeighted && quantity > 0 && buildVersion < gameToBuildVersionInt["33.5.0"]) {
+            const knownIds = new Set(unfoldRivensForResponse(inventory).map(x => x.ItemId.$oid));
+            addMods(inventory, [{ ItemType: typeName, ItemCount: quantity }]);
+            return { Upgrades: unfoldRivensForResponse(inventory).filter(x => !knownIds.has(x.ItemId.$oid)) };
+        }
         if (targetFingerprint && typeName.startsWith("/Lotus/Upgrades/Mods/Randomized/Raw")) {
             logger.debug(`ignoring fingerprint for raw riven mod`);
         } else if (targetFingerprint && targetFingerprint != `{"lvl":0}`) {
@@ -992,8 +1006,9 @@ export const addItem = async (
             RegularCredits: creditsTotal
         };
     }
-    if (typeName in ExportFusionBundles) {
-        const fusionPointsTotal = ExportFusionBundles[typeName].fusionPoints * quantity;
+    const fusionPoints = getFusionPoints(typeName);
+    if (fusionPoints) {
+        const fusionPointsTotal = fusionPoints * quantity;
         addFusionPoints(inventory, fusionPointsTotal);
         return {
             FusionPoints: fusionPointsTotal
@@ -1112,7 +1127,7 @@ export const addItem = async (
                 case "Stickers":
                     {
                         const entry = inventory.RawUpgrades.find(x => x.ItemType == typeName);
-                        if (entry && entry.ItemCount >= 10) {
+                        if (quantity > 0 && entry && entry.ItemCount >= 10) {
                             logger.debug(`adding ${quantity} pix chip(s) instead of ${typeName}`);
                             const miscItemChanges = [
                                 {
@@ -1157,7 +1172,7 @@ export const addItem = async (
                     if (quantity != 1) {
                         throw new Error(`unexpected acquisition quantity of Sentinels: got ${quantity}, expected 1`);
                     }
-                    return addSentinel(inventory, typeName, premiumPurchase);
+                    return addSentinel(inventory, typeName, premiumPurchase, {}, buildVersion);
                 }
                 case "Game":
                 case "JadeShadowsPart2Mission": {
@@ -1443,14 +1458,24 @@ export const addItem = async (
 export const addItems = async (
     inventory: TInventoryDatabaseDocument,
     items: readonly ITypeCount[] | readonly string[],
-    inventoryChanges: IInventoryChanges = {}
+    inventoryChanges: IInventoryChanges = {},
+    buildVersion: number = BV_LATEST
 ): Promise<IInventoryChanges> => {
     let inventoryDelta;
     for (const item of items) {
         if (typeof item === "string") {
-            inventoryDelta = await addItem(inventory, item, 1, true);
+            inventoryDelta = await addItem(inventory, item, 1, true, undefined, undefined, undefined, buildVersion);
         } else {
-            inventoryDelta = await addItem(inventory, item.ItemType, item.ItemCount, true);
+            inventoryDelta = await addItem(
+                inventory,
+                item.ItemType,
+                item.ItemCount,
+                true,
+                undefined,
+                undefined,
+                undefined,
+                buildVersion
+            );
         }
         combineInventoryChanges(inventoryChanges, inventoryDelta);
     }
@@ -1506,12 +1531,27 @@ export const giveMoaPetDefaultWeapon = (
     }
 };
 
+// Attack precepts before they were replaced by Assault Mode in U24
+const legacyAttackPrecepts: Record<string, string> = {
+    "/Lotus/Types/Sentinels/SentinelPowersuits/CarrierPowerSuit": "/Lotus/Types/Sentinels/SentinelPrecepts/BoomStick",
+    "/Lotus/Types/Sentinels/SentinelPowersuits/PrimeCarrierPowerSuit":
+        "/Lotus/Types/Sentinels/SentinelPrecepts/BoomStick",
+    "/Lotus/Types/Sentinels/SentinelPowersuits/DethCubePowerSuit": "/Lotus/Types/Sentinels/SentinelPrecepts/SwiftDeth",
+    "/Lotus/Types/Sentinels/SentinelPowersuits/PrimeDethCubePowerSuit":
+        "/Lotus/Types/Sentinels/SentinelPrecepts/SwiftDeth",
+    "/Lotus/Types/Sentinels/SentinelPowersuits/TnSentinelCrossPowerSuit":
+        "/Lotus/Types/Sentinels/SentinelPrecepts/TnCrossAttack",
+    "/Lotus/Types/Sentinels/SentinelPowersuits/WyrmPowerSuit": "/Lotus/Types/Sentinels/SentinelPrecepts/Warrior",
+    "/Lotus/Types/Sentinels/SentinelPowersuits/PrimeWyrmPowerSuit": "/Lotus/Types/Sentinels/SentinelPrecepts/Warrior"
+};
+
 //TODO: maybe genericMethod for all the add methods, they share a lot of logic
 const addSentinel = (
     inventory: TInventoryDatabaseDocument,
     sentinelName: string,
     premiumPurchase: boolean,
-    inventoryChanges: IInventoryChanges = {}
+    inventoryChanges: IInventoryChanges = {},
+    buildVersion: number = BV_LATEST
 ): IInventoryChanges => {
     // Sentinel itself occupies a slot in the sentinels bin
     combineInventoryChanges(inventoryChanges, occupySlot(inventory, eInventorySlot.SENTINELS, premiumPurchase));
@@ -1521,12 +1561,21 @@ const addSentinel = (
         addSentinelWeapon(inventory, ExportSentinels[sentinelName].defaultWeapon, premiumPurchase, inventoryChanges);
     }
 
-    const configs: IItemConfig[] = applyDefaultUpgrades(
-        inventory,
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        ExportSentinels[sentinelName]?.defaultUpgrades,
-        inventoryChanges
-    );
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    let defaultUpgrades = ExportSentinels[sentinelName]?.defaultUpgrades;
+    if (buildVersion < gameToBuildVersionInt["24.0.0"] && sentinelName in legacyAttackPrecepts) {
+        defaultUpgrades = defaultUpgrades?.map(x =>
+            x.ItemType == "/Lotus/Types/Sentinels/SentinelPrecepts/SentinelAttack"
+                ? { ...x, ItemType: legacyAttackPrecepts[sentinelName] }
+                : x
+        );
+    }
+    if (buildVersion < gameToBuildVersionInt["19.0.0"]) {
+        defaultUpgrades = defaultUpgrades?.filter(
+            x => x.ItemType != "/Lotus/Types/Sentinels/SentinelPrecepts/UniversalVacuum"
+        );
+    }
+    const configs: IItemConfig[] = applyDefaultUpgrades(inventory, defaultUpgrades, inventoryChanges);
 
     const sentinelIndex =
         inventory.Sentinels.push({
@@ -2021,28 +2070,6 @@ export const addCrewShipFusionPoints = (
     return add;
 };
 
-const standingLimitBinToInventoryKey: Record<
-    Exclude<TStandingLimitBin, "STANDING_LIMIT_BIN_NONE">,
-    keyof IDailyAffiliations
-> = {
-    STANDING_LIMIT_BIN_NORMAL: "DailyAffiliation",
-    STANDING_LIMIT_BIN_PVP: "DailyAffiliationPvp",
-    STANDING_LIMIT_BIN_LIBRARY: "DailyAffiliationLibrary",
-    STANDING_LIMIT_BIN_CETUS: "DailyAffiliationCetus",
-    STANDING_LIMIT_BIN_QUILLS: "DailyAffiliationQuills",
-    STANDING_LIMIT_BIN_SOLARIS: "DailyAffiliationSolaris",
-    STANDING_LIMIT_BIN_VENTKIDS: "DailyAffiliationVentkids",
-    STANDING_LIMIT_BIN_VOX: "DailyAffiliationVox",
-    STANDING_LIMIT_BIN_ENTRATI: "DailyAffiliationEntrati",
-    STANDING_LIMIT_BIN_NECRALOID: "DailyAffiliationNecraloid",
-    STANDING_LIMIT_BIN_ZARIMAN: "DailyAffiliationZariman",
-    STANDING_LIMIT_BIN_KAHL: "DailyAffiliationKahl",
-    STANDING_LIMIT_BIN_CAVIA: "DailyAffiliationCavia",
-    STANDING_LIMIT_BIN_HEX: "DailyAffiliationHex"
-};
-
-export const allDailyAffiliationKeys: (keyof IDailyAffiliations)[] = Object.values(standingLimitBinToInventoryKey);
-
 const getStandingLimit = (inventory: TInventoryDatabaseDocument, bin: TStandingLimitBin): number => {
     if (bin == "STANDING_LIMIT_BIN_NONE" || inventory.noDailyStandingLimits) {
         return Number.MAX_SAFE_INTEGER;
@@ -2220,6 +2247,14 @@ export const updateGeneric = async (
             await addEmailItem(inventory, "/Lotus/Types/Items/EmailItems/BeatCaliberChicksEmailItem", inventoryChanges);
         } else if (node == "ClearedFiveLoops") {
             await addEmailItem(inventory, "/Lotus/Types/Items/EmailItems/ClearedFiveLoopsEmailItem", inventoryChanges);
+        } else if (node in freebieChips) {
+            inventoryChanges.MiscItems = [
+                {
+                    ItemType: "/Lotus/Types/Gameplay/TauFornax/Resources/TauFornaxResourceChips",
+                    ItemCount: freebieChips[node]
+                }
+            ];
+            addMiscItems(inventory, inventoryChanges.MiscItems);
         } else if (node == "NokkoVisions_AllCompleted") {
             addCustomization(
                 inventory,
@@ -2235,6 +2270,16 @@ export const updateGeneric = async (
         MissionRewards: [],
         InventoryChanges: inventoryChanges
     };
+};
+
+const freebieChips: Record<string, number> = {
+    FornaxHighRoller: 100000,
+    FornaxCasinoNewsieFreebie: 60000,
+    FornaxDocksNewsieFreebie: 60000,
+    FornaxJunkyardNewsieFreebie: 60000,
+    FornaxLaryndeFreebie: 30000,
+    FornaxDocksFreebie: 30000,
+    FornaxJunkyardFreebie: 30000
 };
 
 export const addEquipment = <K extends TEquipmentKey>(
@@ -2497,15 +2542,24 @@ export const addEmailItem = async (
     >,
     typeName: string,
     inventoryChanges: IInventoryChanges = {},
-    buildVersion: number = BV_LATEST
+    buildVersion: number = BV_LATEST,
+    minBuildVersion?: number
 ): Promise<IInventoryChanges> => {
+    if (!(typeName in ExportEmailItems)) {
+        logger.warn(`email item ${typeName} is not in ExportEmailItems, not sending it`);
+        return inventoryChanges;
+    }
     const meta = ExportEmailItems[typeName];
     const emailItem = inventory.EmailItems.find(x => x.ItemType == typeName);
     if (!emailItem || !meta.sendOnlyOnce) {
         const msg: IMessageCreationTemplate = convertInboxMessage(meta.message);
+        if (minBuildVersion) {
+            msg.minBuildVersion = minBuildVersion;
+        }
         if (
             msg.cinematic == "/Lotus/Levels/1999/PlayerHomeBalconyCinematics.level" ||
-            msg.cinematic == "/Lotus/Levels/EntratiLab/TriadRomanceCinematics.level"
+            msg.cinematic == "/Lotus/Levels/EntratiLab/TriadRomanceCinematics.level" ||
+            msg.cinematic == "/Lotus/Levels/TauFornax/HubCasinoRomanceCineOptimized.level"
         ) {
             if (buildVersion < gameToBuildVersionInt["41.0.0"]) {
                 msg.customData = JSON.stringify({
@@ -2858,6 +2912,20 @@ export const addFusionTreasures = (
     }
 };
 
+export const getDailyFocusLimit = (buildVersion: number, playerLevel: number): number => {
+    if (buildVersion < gameToBuildVersionInt["18.4.13"]) {
+        return 75_000;
+    }
+    if (buildVersion < gameToBuildVersionInt["22.0.0"]) {
+        return 100_000;
+    }
+    // Changed in 22.18.8
+    if (buildVersion < gameToBuildVersionInt["22.20.0"]) {
+        return 250_000;
+    }
+    return 250_000 + playerLevel * 5_000;
+};
+
 export const addFocusXpIncreases = (inventory: TInventoryDatabaseDocument, focusXpPlus: number[]): void => {
     const FocusType = {
         AP_UNIVERSAL: 0,
@@ -3094,7 +3162,7 @@ export const addMissionComplete = (
     const itemIndex = Missions.findIndex(item => item.Tag === Tag);
 
     if (itemIndex !== -1) {
-        Missions[itemIndex].Completes += Completes;
+        Missions[itemIndex].Completes += Math.min(Completes, 1);
         if (Completes && Tier) {
             Missions[itemIndex].Tier = Tier;
         }
@@ -3733,6 +3801,148 @@ export const ensureUserHasFounderHonoria = async (inventory: TInventoryDatabaseD
     }
 };
 
+export const handleProgressEmails = async (inventory: TInventoryDatabaseDocument): Promise<void> => {
+    if (
+        getMasteryRank(inventory) >= 5 &&
+        inventory.QuestKeys.some(x => x.ItemType.endsWith("WarWithinQuestKeyChain") && x.Completed)
+    ) {
+        if (inventory.CrewShips.length != 0) {
+            await addEmailItem(
+                inventory,
+                "/Lotus/Types/Items/EmailItems/KuvaLichRevealEmailItem",
+                {},
+                undefined,
+                gameToBuildVersionInt["26.0.0"]
+            );
+        }
+        if (inventory.QuestKeys.some(x => x.ItemType.endsWith("/WraithQuestKeyChain") && x.Completed)) {
+            await addEmailItem(
+                inventory,
+                "/Lotus/Types/Items/EmailItems/SistersOfParvosEmailItem",
+                {},
+                undefined,
+                gameToBuildVersionInt["30.5.0"]
+            );
+        }
+    }
+
+    if (
+        inventory.QuestKeys.some(x => x.ItemType.endsWith("/EntratiQuestKeyChain") && x.Completed) &&
+        inventory.MiscItems.some(
+            x => x.ItemType.startsWith("/Lotus/Types/Gameplay/NarmerSorties/ArchonCrystal") && x.ItemCount > 0
+        )
+    ) {
+        await addEmailItem(
+            inventory,
+            "/Lotus/Types/Items/EmailItems/ArchonShardUpgradeFeatureItemEmailItem",
+            {},
+            undefined,
+            gameToBuildVersionInt["35.1.0"]
+        );
+    }
+
+    if (
+        inventory.MiscItems.some(
+            x => x.ItemType.startsWith("/Lotus/Types/Items/MiscItems/IncarnonAdapters/") && x.ItemCount > 0
+        )
+    ) {
+        await addEmailItem(
+            inventory,
+            "/Lotus/Types/Items/EmailItems/IncarnonUnlockerEmailItem",
+            {},
+            undefined,
+            gameToBuildVersionInt["33.0.0"]
+        );
+    }
+
+    const hexRank = inventory.Affiliations.find(x => x.Tag == "HexSyndicate")?.Title ?? 0;
+    if (hexRank >= 4) {
+        await addEmailItem(
+            inventory,
+            "/Lotus/Types/Items/EmailItems/ArthurNewAreaEmailItem",
+            {},
+            undefined,
+            gameToBuildVersionInt["38.5.0"]
+        );
+    }
+
+    if (
+        inventory.QuestKeys.some(x => x.ItemType.endsWith("/1999QuestKeyChain") && x.Completed) &&
+        inventory.QuestKeys.some(x => x.ItemType.endsWith("/TauPrequelQuestKeyChain") && x.Completed) &&
+        !inventory.QuestKeys.some(x => x.ItemType.endsWith("/TauPrologueKeyChainA"))
+    ) {
+        await addEmailItem(
+            inventory,
+            "/Lotus/Types/Items/EmailItems/TauPrologueEmailItem",
+            {},
+            undefined,
+            gameToBuildVersionInt["44.1.2"]
+        );
+    }
+
+    if (inventory.QuestKeys.some(x => x.ItemType.endsWith("/1999QuestKeyChain") && x.Completed)) {
+        const eventStartEmailItem = "/Lotus/Types/Items/EmailItems/DuviriMurmurCommunityMsgStartEmailItem";
+        let emailItem = "/Lotus/Types/Items/EmailItems/DuviriMurmurPostEventEmailItem";
+        if (config.worldState?.eightClaw) {
+            emailItem = eventStartEmailItem;
+        } else if (inventory.EmailItems.some(x => x.ItemType == eventStartEmailItem)) {
+            emailItem = "/Lotus/Types/Items/EmailItems/DuviriMurmurCommunityMsgEndEmailItem";
+        }
+        await addEmailItem(inventory, emailItem, {}, undefined, gameToBuildVersionInt["39.0.0"]);
+    }
+
+    const fablesEmailItem = "/Lotus/Types/Items/EmailItems/FnFUnlockedEmailItem";
+    if (
+        !inventory.EmailItems.some(x => x.ItemType == fablesEmailItem) &&
+        inventory.QuestKeys.some(x => x.ItemType.endsWith("1999QuestGoodEndKeyChain") && x.Completed) &&
+        hexRank >= 5 &&
+        (inventory.DialogueHistory?.Dialogues?.find(x => x.DialogueName.endsWith("/JabirDialogue_rom.dialogue"))
+            ?.Rank ?? 0) >= 5
+    ) {
+        await addEmailItem(inventory, fablesEmailItem, {}, undefined, gameToBuildVersionInt["43.0.0"]);
+    }
+};
+
+export const handleTauEmails = async (inventory: TInventoryDatabaseDocument): Promise<void> => {
+    if (inventory.QuestKeys.some(x => x.ItemType.endsWith("TauFornaxQuestKeyChain") && x.Completed)) {
+        const emailItems = ["/Lotus/Types/Items/EmailItems/CatulastInboxEmailItem"];
+        if ((inventory.Affiliations.find(x => x.Tag == "TauFornaxSyndicate")?.Title ?? 0) >= 3) {
+            emailItems.push("/Lotus/Types/Items/EmailItems/DetectiveModeIntroEmailItem");
+        }
+        for (const emailItem of emailItems) {
+            if (emailItem in ExportEmailItems) {
+                await addEmailItem(inventory, emailItem, {}, undefined, gameToBuildVersionInt["44.1.4.1"] + 1);
+            }
+        }
+    }
+};
+
+export const handleDateEmails = async (inventory: TInventoryDatabaseDocument): Promise<void> => {
+    const dateEmailItems = { ...triadDateEmailItems, ...hexDateEmailItems };
+    for (const dialogue of inventory.DialogueHistory?.Dialogues ?? []) {
+        if (
+            dialogue.Rank == 7 &&
+            dialogue.DialogueName in dateEmailItems &&
+            Date.now() - (dialogue.lastDateEmail?.getTime() ?? 0) >= unixTimesInMs.week
+        ) {
+            const dates = Object.keys(ExportEmailItems).filter(x => x.includes(dateEmailItems[dialogue.DialogueName]));
+            const emailItem = dates.find(x => !inventory.EmailItems.some(y => y.ItemType == x));
+            if (emailItem) {
+                await addEmailItem(
+                    inventory,
+                    emailItem,
+                    {},
+                    undefined,
+                    dialogue.DialogueName in triadDateEmailItems
+                        ? gameToBuildVersionInt["41.0.0"]
+                        : gameToBuildVersionInt["44.1.4.1"] + 1
+                );
+                dialogue.lastDateEmail = new Date();
+            }
+        }
+    }
+};
+
 export const handleTauMemories = async (inventory: TInventoryDatabaseDocument): Promise<void> => {
     const oldPeace = inventory.QuestKeys.find(
         x => x.ItemType == "/Lotus/Types/Keys/TauPrequel/TauPrequelQuestKeyChain"
@@ -3840,8 +4050,15 @@ const steelPathSystems: [number, string][] = [
     [24, "Perita"]
 ];
 
-const isRequiredForSteelPathTrophy = (region: IRegion): boolean => {
-    return region.missionType != "MT_PVP";
+const steelPathTrophyOptionalNodes = [
+    "NokkoColony", // Deepmines
+    "SolNode701", // Jordas Golem
+    "SolNode705", // Mutalist Alad V
+    "SolNode855" // Faceoff: Squad VS Squad
+];
+
+const isRequiredForSteelPathTrophy = (tag: string, region: IRegion): boolean => {
+    return region.missionType != "MT_PVP" && !region.hidden && !steelPathTrophyOptionalNodes.includes(tag);
 };
 
 const isRequiredForRailjackSteelPathTrophy = (region: IRegion): boolean => {
@@ -3865,9 +4082,9 @@ export const ensureUserHasSteelPathRewards = async (
 
     const eligibleSystems = new Set<number>(steelPathSystems.map(x => x[0]));
     for (const [tag, region] of Object.entries(ExportRegions)) {
-        if (!completedNodes.has(tag)) {
+        if (!completedNodes.has(tag) && !tag.startsWith("EventNode")) {
             const isRailjack = region.missionType == "MT_RAILJACK";
-            if (isRailjack ? isRequiredForRailjackSteelPathTrophy(region) : isRequiredForSteelPathTrophy(region)) {
+            if (isRailjack ? isRequiredForRailjackSteelPathTrophy(region) : isRequiredForSteelPathTrophy(tag, region)) {
                 eligibleSystems.delete(isRailjack ? 20 : region.systemIndex);
             }
         }
@@ -4053,11 +4270,14 @@ export const processGoalProgressUpdates = async (
                     icon: string;
                     arg?: string[];
                     minBuildLabel?: string;
+                    transmission?: string;
                 }[] = [];
 
                 {
                     if (currentMissionKey && currentMissionKey in goalMessagesByKey) {
-                        infos.push(goalMessagesByKey[currentMissionKey]);
+                        const { byYear, ...info } = goalMessagesByKey[currentMissionKey];
+                        const year = new Types.ObjectId(goalId).getTimestamp().getUTCFullYear();
+                        infos.push({ ...info, ...byYear?.[year] });
                     } else if (goal.Tag in goalMessagesByTag) {
                         const combinedGoals = [
                             ...("InterimGoals" in goal && goal.InterimGoals ? goal.InterimGoals : []),
@@ -4082,7 +4302,8 @@ export const processGoalProgressUpdates = async (
                             sub: info.sub,
                             icon: info.icon,
                             minBuildVersion: info.minBuildLabel ? buildVersionToInt(info.minBuildLabel) : undefined,
-                            highPriority: true
+                            highPriority: true,
+                            transmission: info.transmission
                         };
                         if (reward.items) {
                             message.att = reward.items.map(x => (isStoreItem(x) ? fromStoreItem(x) : x));
@@ -4152,6 +4373,73 @@ export const handleOneTimePurchasable = (
     return inventoryChanges;
 };
 
+const getUnfoldedRivenIdPrefix = (rawUpgrade: IRawUpgrade & { _id: Types.ObjectId }): string =>
+    "72697665" + crypto.createHash("md5").update(rawUpgrade._id.toString()).digest("hex").slice(0, 8);
+
+const unfoldRiven = (
+    rawUpgrade: IRawUpgrade & { _id: Types.ObjectId },
+    id: string
+): { ItemType: string; UpgradeFingerprint: string } => {
+    // challenge must be same every time this riven mod is sent to the client
+    const hash = crypto
+        .createHash("md5")
+        .update(rawUpgrade._id.toString() + id)
+        .digest();
+    const rng = new SRng(hash.readBigUInt64LE());
+    const ItemType = rng.randomElement(rivenRawToRealWeighted[rawUpgrade.ItemType])!;
+    const IsSentinel =
+        rawUpgrade.ItemType == "/Lotus/Upgrades/Mods/Randomized/RawSentinelWeaponRandomMod" ? true : undefined;
+    return {
+        ItemType,
+        UpgradeFingerprint: JSON.stringify(createVeiledRivenFingerprint(ExportUpgrades[ItemType], IsSentinel, rng))
+    };
+};
+
+export const unfoldRivensForResponse = (
+    inventory: Pick<TInventoryDatabaseDocument, "RawUpgrades" | "Upgrades">
+): IUpgradeClient[] => {
+    const rivens: IUpgradeClient[] = [];
+    for (const rawUpgrade of inventory.RawUpgrades) {
+        if (rawUpgrade.ItemType in rivenRawToRealWeighted) {
+            const prefix = getUnfoldedRivenIdPrefix(rawUpgrade);
+            let remaining = Math.min(rawUpgrade.ItemCount, MAX_CARDS_PER_MOD);
+            for (let i = 0; remaining > 0; ++i) {
+                if (!rawUpgrade.takenRivens?.includes(i)) {
+                    const id = prefix + i.toString(16).padStart(8, "0");
+                    rivens.push({ ...unfoldRiven(rawUpgrade, id), ItemId: toOid(new Types.ObjectId(id)) });
+                    --remaining;
+                }
+            }
+        }
+    }
+    return rivens;
+};
+
+export const takeUnfoldedRiven = (
+    inventory: Pick<TInventoryDatabaseDocument, "RawUpgrades" | "Upgrades">,
+    id: string
+): void => {
+    if (!inventory.Upgrades.id(id)) {
+        const rawUpgrade = inventory.RawUpgrades.find(
+            x => x.ItemType in rivenRawToRealWeighted && id.startsWith(getUnfoldedRivenIdPrefix(x))
+        );
+        if (rawUpgrade) {
+            inventory.Upgrades.push({ ...unfoldRiven(rawUpgrade, id), _id: new Types.ObjectId(id) });
+            rawUpgrade.takenRivens ??= [];
+            rawUpgrade.takenRivens.push(parseInt(id.slice(16), 16));
+            addMods(inventory, [{ ItemType: rawUpgrade.ItemType, ItemCount: -1 }]);
+        }
+    }
+};
+
+export const removeUpgrade = (
+    inventory: Pick<TInventoryDatabaseDocument, "RawUpgrades" | "Upgrades">,
+    id: string
+): void => {
+    takeUnfoldedRiven(inventory, id);
+    inventory.Upgrades.pull({ _id: id });
+};
+
 /**
  * U13.2.0 introduced "Fusion Core Folding" (stackable Fusion Cores);
  * this function converts old Fusion Cores in an inventories Upgrades to the stackable RawUpgrade types that succeeded them.
@@ -4219,7 +4507,15 @@ const foldFusionCores = (inventory: TInventoryDatabaseDocument): void => {
 
 const goalMessagesByKey: Record<
     string,
-    { sndr: string; msg: string; sub: string; icon: string; arg?: string[]; minBuildLabel?: string }
+    {
+        sndr: string;
+        msg: string;
+        sub: string;
+        icon: string;
+        arg?: string[];
+        minBuildLabel?: string;
+        byYear?: Record<number, { msg: string; sub: string }>;
+    }
 > = {
     "/Lotus/Types/Keys/GalleonRobberyAlert": {
         sndr: "/Lotus/Language/Bosses/BossCouncilorVayHek",
@@ -4502,10 +4798,16 @@ const goalMessagesByKey: Record<
     },
     "/Lotus/Types/Keys/TacAlertKeyAnniversary2023K": {
         sndr: "/Lotus/Language/Menu/Mailbox_WarframeSender",
-        msg: "/Lotus/Language/Messages/Anniversary2025RewardMsgG",
-        sub: "/Lotus/Language/Messages/Anniversary2025MissionTitleG",
+        msg: "/Lotus/Language/Messages/Anniversary2026RewardMsgA",
+        sub: "/Lotus/Language/Messages/Anniversary2026MissionTitleA",
         icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png",
-        arg: ["PLAYER_NAME"]
+        arg: ["PLAYER_NAME"],
+        byYear: {
+            2025: {
+                msg: "/Lotus/Language/Messages/Anniversary2025RewardMsgG",
+                sub: "/Lotus/Language/Messages/Anniversary2025MissionTitleG"
+            }
+        }
     },
     "/Lotus/Types/Keys/TacAlertKeyAnniversary2025ChallengeModeB": {
         sndr: "/Lotus/Language/Menu/Mailbox_WarframeSender",
@@ -4567,7 +4869,15 @@ const goalMessagesByKey: Record<
 
 const goalMessagesByTag: Record<
     string,
-    { sndr: string; msg: string; sub: string; icon: string; arg?: string[]; minBuildLabel?: string }[]
+    {
+        sndr: string;
+        msg: string;
+        sub: string;
+        icon: string;
+        arg?: string[];
+        minBuildLabel?: string;
+        transmission?: string;
+    }[]
 > = {
     GrineerFomorian: [
         {
@@ -4585,6 +4895,40 @@ const goalMessagesByTag: Record<
             sub: "/Lotus/Language/G1Quests/GenericTacAlertSmallRewardMsgTitle",
             icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png",
             arg: ["CREDIT_REWARD"]
+        }
+    ],
+    AmalgamEvent: [
+        {
+            sndr: "/Lotus/Language/Bosses/Lotus",
+            msg: "/Lotus/Language/G1Quests/GenericEventRewardMsgDesc",
+            sub: "/Lotus/Language/G1Quests/GenericEventRewardMsgTitle",
+            icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png"
+        },
+        {
+            sndr: "/Lotus/Language/Bosses/Lotus",
+            msg: "/Lotus/Language/G1Quests/GenericEventRewardMsgDesc",
+            sub: "/Lotus/Language/G1Quests/GenericEventRewardMsgTitle",
+            icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png"
+        },
+        {
+            sndr: "/Lotus/Language/Bosses/Lotus",
+            msg: "/Lotus/Language/G1Quests/GenericEventRewardMsgDesc",
+            sub: "/Lotus/Language/G1Quests/GenericEventRewardMsgTitle",
+            icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png"
+        }
+    ],
+    AmalgamEventScoredMission: [
+        {
+            sndr: "/Lotus/Language/Bosses/Lotus",
+            msg: "/Lotus/Language/G1Quests/GenericEventRewardMsgDesc",
+            sub: "/Lotus/Language/G1Quests/GenericEventRewardMsgTitle",
+            icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png"
+        },
+        {
+            sndr: "/Lotus/Language/Bosses/Lotus",
+            msg: "/Lotus/Language/G1Quests/GenericEventRewardMsgDesc",
+            sub: "/Lotus/Language/G1Quests/GenericEventRewardMsgTitle",
+            icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png"
         }
     ],
     HeatFissure: [
@@ -4641,6 +4985,26 @@ const goalMessagesByTag: Record<
             icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png",
             arg: ["PLAYER_NAME"],
             minBuildLabel: gameToBuildVersion["14.0.0"]
+        }
+    ],
+    RelayReconstructionFire: [
+        {
+            sndr: "/Lotus/Language/Syndicates/SteelMeridianName",
+            sub: "/Lotus/Language/RelayReconstruction/RelayReconRelayBuiltSubject",
+            msg: "/Lotus/Language/RelayReconstruction/RelayReconRelayBuiltBody",
+            icon: "/Lotus/Interface/Icons/Player/Syndicates/SteelMeridianAvatar.png",
+            transmission: "/Lotus/Sounds/Dialog/RelayReconstruction/DCressaFinshed0120SteelM",
+            minBuildLabel: gameToBuildVersion["23.6.0"]
+        }
+    ],
+    RelayReconstructionTwo: [
+        {
+            sndr: "/Lotus/Language/Syndicates/SteelMeridianName",
+            sub: "/Lotus/Language/RelayReconstruction/RelayReconRelayBuiltSubject",
+            msg: "/Lotus/Language/RelayReconstruction/RelayReconRelayBuiltBody",
+            icon: "/Lotus/Interface/Icons/Player/Syndicates/SteelMeridianAvatar.png",
+            transmission: "/Lotus/Sounds/Dialog/RelayReconstruction/DCressaFinshed0120SteelM",
+            minBuildLabel: gameToBuildVersion["23.6.0"]
         }
     ]
 };

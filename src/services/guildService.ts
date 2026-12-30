@@ -1384,8 +1384,9 @@ export const handleGuildGoalProgress = async (
         });
     }
     const totalCount = (goalProgress?.Count ?? 0) + upload.Count;
-    const guildRewards = goalGuildRewardByTag[upload.Tag].rewards;
-    const tierGoals = goalGuildRewardByTag[upload.Tag].guildGoals[guild.Tier - 1];
+    // not every event with leaderboard has clan rewards
+    const guildRewards = goalGuildRewardByTag[upload.Tag]?.rewards ?? [];
+    const tierGoals = goalGuildRewardByTag[upload.Tag]?.guildGoals[guild.Tier - 1] ?? [];
     const rewards = [];
     if (tierGoals.length && guildRewards.length) {
         for (let i = 0; i < tierGoals.length; i++) {
@@ -1417,7 +1418,7 @@ export const handleGuildGoalProgress = async (
     await guild.save();
 };
 
-const goalGuildRewardByTag: Record<string, { guildGoals: number[][]; rewards: string[] }> = {
+const goalGuildRewardByTag: Partial<Record<string, { guildGoals: number[][]; rewards: string[] }>> = {
     JadeShadowsEvent: {
         guildGoals: [
             // I don't know what ClanGoal means
@@ -1463,6 +1464,21 @@ const goalGuildRewardByTag: Record<string, { guildGoals: number[][]; rewards: st
             "/Lotus/Levels/ClanDojo/ComponentPropRecipes/MechEventTrophyBronzeRecipe",
             "/Lotus/Levels/ClanDojo/ComponentPropRecipes/MechEventTrophySilverRecipe",
             "/Lotus/Levels/ClanDojo/ComponentPropRecipes/MechEventTrophyGoldRecipe"
+        ]
+    },
+    AmalgamEventScoredMission: {
+        guildGoals: [
+            [8000, 12000, 16000, 20000],
+            [24000, 36000, 48000, 60000],
+            [80000, 120000, 160000, 200000],
+            [240000, 360000, 480000, 600000],
+            [800000, 1200000, 1600000, 2000000]
+        ],
+        rewards: [
+            "/Lotus/Levels/ClanDojo/ComponentPropRecipes/DisruptionEventTerracottaTrophyRecipe",
+            "/Lotus/Levels/ClanDojo/ComponentPropRecipes/DisruptionEventBronzeTrophyRecipe",
+            "/Lotus/Levels/ClanDojo/ComponentPropRecipes/DisruptionEventSilverTrophyRecipe",
+            "/Lotus/Levels/ClanDojo/ComponentPropRecipes/DisruptionEventGoldTrophyRecipe"
         ]
     },
     ShadowgrapherEvent: {

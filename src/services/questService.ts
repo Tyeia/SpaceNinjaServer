@@ -234,6 +234,36 @@ export const completeQuest = async (
     return existingQuestKey.toJSON<IQuestKeyClient>();
 };
 
+export const getQuestReplay = (
+    questKey: IQuestKeyDatabase,
+    activeQuest: string
+): { run: number; stage: number } | undefined => {
+    if (questKey.Progress?.length) {
+        const run = questKey.Progress[0].c;
+        const stage = questKey.Progress.findIndex(p => p.c < run);
+        if (stage != -1) {
+            return run > 0 ? { run, stage } : undefined;
+        }
+        if (questKey.Completed && activeQuest == questKey.ItemType) {
+            return { run: run + 1, stage: 0 };
+        }
+    }
+    return undefined;
+};
+
+export const completeQuestReplay = async (
+    inventory: TInventoryDatabaseDocument,
+    questKey: IQuestKeyDatabase,
+    run: number
+): Promise<void> => {
+    for (const stage of questKey.Progress!) {
+        stage.c = run;
+    }
+    questKey.Completed = true;
+    questKey.CompletionDate = new Date();
+    await handleQuestCompletion(inventory, questKey.ItemType, undefined, true);
+};
+
 const getQuestCompletionItems = (questKey: string): ITypeCount[] | undefined => {
     if (questKey in questCompletionItems) {
         logger.debug(`using questCompletionItems for ${questKey}`);
@@ -514,6 +544,15 @@ export const giveKeyChainStageTriggered = async (
                 inventory,
                 "/Lotus/Weapons/Sentients/OperatorAmplifiers/SentTrainingAmplifier/OperatorTrainingAmpWeapon"
             );
+        }
+        if (
+            keyChainInfo.KeyChain == "/Lotus/Types/Keys/TauFornaxQuest/TauFornaxQuestKeyChain" &&
+            keyChainInfo.ChainStage > 11
+        ) {
+            inventory.IndifferenceReaction ??= "IR_HATE";
+            if (!inventory.MiscItems.some(x => x.ItemType == "/Lotus/Types/TauFornax/Quest/OneMillionChipsItem")) {
+                await addItem(inventory, "/Lotus/Types/TauFornax/Quest/OneMillionChipsItem");
+            }
         }
         if (chainStages[keyChainInfo.ChainStage].itemsToGiveWhenTriggered.length > 0) {
             await giveKeyChainItem(inventory, keyChainInfo, questKey, BV_LATEST);

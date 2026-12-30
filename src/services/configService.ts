@@ -87,7 +87,6 @@ export interface IConfig {
         ignore1999LastRegionPlayed?: boolean;
         fixXtraCheeseTimer?: boolean;
         useAnniversaryTagForOldGoals?: boolean;
-        giveBreedingGroundsRewardsAtSum?: boolean;
     };
     worldState?: {
         creditBoostMultiplier?: number;
@@ -106,10 +105,12 @@ export interface IConfig {
         wolfHunt?: number;
         scarletSpear?: boolean;
         orphixVenom?: boolean;
+        pyrusProject?: boolean;
         bloodOfPerita?: boolean;
         longShadow?: boolean;
         hallowedFlame?: boolean;
         anniversary?: number;
+        anniversaryYear?: number;
         hallowedNightmares?: boolean;
         hallowedNightmaresRewardsOverride?: number;
         naberusNightsOverride?: boolean;
@@ -157,6 +158,23 @@ export interface IConfig {
         nightwaveOverride?: string;
         nightwaveEpisode?: number;
         nightwaveExcludedChallenges?: string[];
+        nightwaveWolfSpawnChance?: number;
+        nightwaveWolfSpawnChanceBonus?: number;
+        nightwaveWolfSpawnChanceBonusMinLevel?: number;
+        nightwaveWolfFugitiveCount?: number;
+        nightwaveFugitiveGroupSize?: number;
+        nightwaveFugitiveSpawnInterval?: number;
+        nightwaveFugitiveMinGap?: number;
+        nightwaveFugitiveRewardMultiplier?: number;
+        nightwaveZealotSpawnInterval?: number;
+        nightwaveZealotMinGap?: number;
+        nightwaveZealotRewardMultiplier?: number;
+        nightwaveDevotedSpawnChance?: number;
+        nightwaveGlassmakerFissureInterval?: number;
+        nightwaveGlassmakerFissureMinGap?: number;
+        nightwaveGlassmakerTargets?: number;
+        nightwaveGlassmakerTargetsAtLevel100?: number;
+        nightwaveInfestedInvasions?: boolean;
         classicAlerts?: boolean;
         allTheFissures?: string;
         varziaOverride?: string;
@@ -166,6 +184,7 @@ export interface IConfig {
         communitySynthesisProgress?: number;
         snowdayShowdown?: boolean;
         breedingGrounds?: boolean;
+        hostileMergers?: boolean;
     } & Partial<Record<TConfigAlertKey, boolean>>;
     serversideQualityOfLife?: Record<TQolConfigKey, boolean | null>;
     inventoryDefaults?: Record<string, any>;
@@ -198,6 +217,22 @@ export const worldStateNumberOptions = {
     affinityBoostMultiplier: { default: 0, min: 0, max: 1000000 },
     resourceBoostMultiplier: { default: 0, min: 0, max: 1000000 },
     nightwaveEpisode: { default: 1, min: 1, max: 5 },
+    nightwaveWolfSpawnChance: { default: 10, min: 0, max: 100, step: 0.01 },
+    nightwaveWolfSpawnChanceBonus: { default: 0, min: 0, max: 100, step: 0.01 },
+    nightwaveWolfSpawnChanceBonusMinLevel: { default: 0, min: 0, max: 9999 },
+    nightwaveWolfFugitiveCount: { default: 0, min: 0, max: 10 },
+    nightwaveFugitiveGroupSize: { default: 1, min: 1, max: 11 },
+    nightwaveFugitiveSpawnInterval: { default: 30, min: 1, max: 1440 },
+    nightwaveFugitiveMinGap: { default: 5, min: 0, max: 1440, step: 0.5 },
+    nightwaveFugitiveRewardMultiplier: { default: 1, min: 0, max: 100, step: 0.1 },
+    nightwaveZealotSpawnInterval: { default: 30, min: 1, max: 1440 },
+    nightwaveZealotMinGap: { default: 5, min: 0, max: 1440, step: 0.5 },
+    nightwaveZealotRewardMultiplier: { default: 1, min: 0, max: 100, step: 0.1 },
+    nightwaveDevotedSpawnChance: { default: 5, min: 0, max: 100, step: 0.01 },
+    nightwaveGlassmakerFissureInterval: { default: 30, min: 1, max: 1440 },
+    nightwaveGlassmakerFissureMinGap: { default: 5, min: 0, max: 1440, step: 0.5 },
+    nightwaveGlassmakerTargets: { default: 5, min: 0, max: 100 },
+    nightwaveGlassmakerTargetsAtLevel100: { default: 5, min: 0, max: 100 },
     invasionGrineerCount: { default: 1, min: 0, max: 5 },
     invasionCorpusCount: { default: 1, min: 0, max: 5 },
     invasionOutbreakCount: { default: 2, min: 0, max: 5 },
@@ -219,6 +254,23 @@ export const worldStateNumberOptions = {
 } as const satisfies Partial<
     Record<keyof NonNullable<IConfig["worldState"]>, { default?: number; min?: number; max?: number; step?: number }>
 >;
+
+// client can't pick a spawn time if the min. gap is bigger than the interval
+export const clampNightwaveGaps = (worldState: NonNullable<IConfig["worldState"]>): boolean => {
+    let modified = false;
+    for (const [gapKey, intervalKey] of [
+        ["nightwaveFugitiveMinGap", "nightwaveFugitiveSpawnInterval"],
+        ["nightwaveZealotMinGap", "nightwaveZealotSpawnInterval"],
+        ["nightwaveGlassmakerFissureMinGap", "nightwaveGlassmakerFissureInterval"]
+    ] as const) {
+        const interval = worldState[intervalKey] ?? worldStateNumberOptions[intervalKey].default;
+        if ((worldState[gapKey] ?? worldStateNumberOptions[gapKey].default) > interval) {
+            worldState[gapKey] = interval;
+            modified = true;
+        }
+    }
+    return modified;
+};
 
 export const configRemovedOptionsKeys = [
     "unlockallShipFeatures",
@@ -291,7 +343,8 @@ export const configRemovedOptionsKeys = [
     "unlockAllDecoRecipes",
     "spoofMasteryRank",
     "relicRewardItemCountMultiplier",
-    "nightwaveStandingMultiplier"
+    "nightwaveStandingMultiplier",
+    "unfaithfulBugFixes.giveBreedingGroundsRewardsAtSum"
 ];
 if (args.docker) {
     configRemovedOptionsKeys.push("bindAddress");

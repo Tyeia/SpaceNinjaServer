@@ -1,5 +1,5 @@
 import { ExportWeapons, type IUpgrade } from "warframe-public-export-plus";
-import { getRandomElement, getRandomInt, getRandomReward } from "../services/rngService.ts";
+import { generateRewardSeed, getRandomElement, getRandomInt, SRng } from "../services/rngService.ts";
 import { logger } from "../utils/logger.ts";
 
 export type RivenFingerprint = IVeiledRivenFingerprint | IUnveiledRivenFingerprint;
@@ -33,14 +33,18 @@ export interface IFingerprintStat {
     Value: number;
 }
 
-export const createVeiledRivenFingerprint = (meta: IUpgrade, IsSentinel: true | undefined): IVeiledRivenFingerprint => {
-    const challenge = getRandomElement(meta.availableChallenges!)!;
+export const createVeiledRivenFingerprint = (
+    meta: IUpgrade,
+    IsSentinel: true | undefined,
+    rng: SRng = new SRng(generateRewardSeed())
+): IVeiledRivenFingerprint => {
+    const challenge = rng.randomElement(meta.availableChallenges!)!;
     const fingerprintChallenge: IRivenChallenge = {
         Type: challenge.fullName,
         Progress: 0,
-        Required: getRandomInt(challenge.countRange[0], challenge.countRange[1])
+        Required: rng.randomInt(challenge.countRange[0], challenge.countRange[1])
     };
-    if (Math.random() < challenge.complicationChance) {
+    if (rng.randomFloat() < challenge.complicationChance) {
         const complications: { type: string; probability: number }[] = [];
         for (const complication of challenge.complications) {
             complications.push({
@@ -48,7 +52,7 @@ export const createVeiledRivenFingerprint = (meta: IUpgrade, IsSentinel: true | 
                 probability: complication.weight
             });
         }
-        fingerprintChallenge.Complication = getRandomReward(complications)!.type;
+        fingerprintChallenge.Complication = rng.randomReward(complications)!.type;
         const complication = challenge.complications.find(x => x.fullName == fingerprintChallenge.Complication)!;
         fingerprintChallenge.Required *= complication.countMultiplier;
     }
@@ -154,3 +158,9 @@ export const rivenRawToRealWeighted: Record<string, string[]> = {
         "/Lotus/Upgrades/Mods/Randomized/PlayerMeleeWeaponRandomModRare"
     ]
 };
+
+export const rivenRealToRaw: Partial<Record<string, string>> = Object.fromEntries(
+    Object.entries(rivenRawToRealWeighted)
+        .filter(([, realTypes]) => realTypes.length == 1) // skip companion weapon rivens, which reuse the other types
+        .map(([rawType, realTypes]) => [realTypes[0], rawType])
+);

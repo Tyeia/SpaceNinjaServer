@@ -2,13 +2,13 @@
 import chokidar from "chokidar";
 import { deinitLogger, initLogger, logger } from "../utils/logger.ts";
 import {
+    clampNightwaveGaps,
     config,
     configPath,
     configRemovedOptionsKeys,
     getWebServerParams,
     loadConfig,
-    worldStateNumberOptions,
-    type IConfig
+    worldStateNumberOptions
 } from "./configService.ts";
 import { saveConfig, shouldReloadConfig } from "./configWriterService.ts";
 import { startWebServer, stopWebServer } from "./webService.ts";
@@ -22,7 +22,7 @@ import {
 } from "./wsService.ts";
 import varzia from "../constants/varzia.ts";
 import { baroRelayNodes, evilBaroDefaultYear, evilBaroEvents } from "../constants/baro.ts";
-import { anniversaryGoalsByWeek } from "../constants/anniversary.ts";
+import { anniversaryDefaultYear, anniversaryEvents } from "../constants/anniversary.ts";
 import { lunarNewYearFlashSales } from "../constants/flashSales.ts";
 import { getTunablesForClient } from "./tunablesService.ts";
 import { Account } from "../models/loginModel.ts";
@@ -142,11 +142,15 @@ export const validateConfig = (): void => {
         }
     }
     for (const key of configRemovedOptionsKeys) {
-        if (config[key as keyof IConfig] !== undefined) {
-            logger.debug(
-                `Spotted removed option ${key} with value ${String(config[key as keyof IConfig])} in config.json.`
-            );
-            delete config[key as keyof IConfig];
+        const path = key.split(".");
+        const option = path.pop()!;
+        let parent = config as unknown as Record<string, unknown> | undefined;
+        for (const part of path) {
+            parent = parent?.[part] as Record<string, unknown> | undefined;
+        }
+        if (parent?.[option] !== undefined) {
+            logger.debug(`Spotted removed option ${key} with value ${String(parent[option])} in config.json.`);
+            delete parent[option];
             modified = true;
         }
     }
@@ -240,7 +244,17 @@ export const validateConfig = (): void => {
         delete config.worldState.lunarNewYear;
         modified = true;
     }
-    if (config.worldState?.anniversary != undefined && !(config.worldState.anniversary in anniversaryGoalsByWeek)) {
+    if (config.worldState?.anniversaryYear && !(config.worldState.anniversaryYear in anniversaryEvents)) {
+        delete config.worldState.anniversaryYear;
+        modified = true;
+    }
+    if (
+        config.worldState?.anniversary != undefined &&
+        !(
+            config.worldState.anniversary in
+            anniversaryEvents[config.worldState.anniversaryYear ?? anniversaryDefaultYear].weeks
+        )
+    ) {
         delete config.worldState.anniversary;
         modified = true;
     }
@@ -253,6 +267,9 @@ export const validateConfig = (): void => {
                 config.worldState[key as keyof typeof worldStateNumberOptions] = Math.min(Math.max(value, min), max);
                 modified = true;
             }
+        }
+        if (clampNightwaveGaps(config.worldState)) {
+            modified = true;
         }
     }
     if (modified) {

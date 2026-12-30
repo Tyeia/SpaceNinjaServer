@@ -238,7 +238,8 @@ const convertDialogue = (client: IDialogueClient): IDialogueDatabase => {
         AvailableDate: fromMongoDate(client.AvailableDate),
         AvailableGiftDate: fromMongoDate(client.AvailableGiftDate),
         RankUpExpiry: fromMongoDate(client.RankUpExpiry),
-        BountyChemExpiry: fromMongoDate(client.BountyChemExpiry)
+        BountyChemExpiry: fromMongoDate(client.BountyChemExpiry),
+        EventExpiry: convertOptionalDate(client.EventExpiry)
     };
 };
 
@@ -467,6 +468,9 @@ export const importInventory = (db: TInventoryDatabaseDocument, client: Partial<
             db[key] = client[key];
         }
     }
+    if (client.IndifferenceReaction !== undefined) {
+        db.IndifferenceReaction = client.IndifferenceReaction;
+    }
     // string[]
     for (const key of [
         "EquippedGear",
@@ -602,7 +606,7 @@ export const importInventory = (db: TInventoryDatabaseDocument, client: Partial<
     }
     for (const key of ["LastSortieReward", "LastLiteSortieReward"] as const) {
         if (client[key] !== undefined) {
-            db[key] = client[key].map(convertLastSortieReward);
+            db[key] = [client[key]].flat().map(convertLastSortieReward);
         }
     }
     if (client.Nemesis !== undefined) {
@@ -629,7 +633,10 @@ export const importInventory = (db: TInventoryDatabaseDocument, client: Partial<
         db.SongChallenges = client.SongChallenges;
     }
     if (client.Missions !== undefined) {
-        db.Missions = client.Missions;
+        db.Missions = client.Missions.map(mission => ({
+            ...mission,
+            RewardsCooldownTime: convertOptionalDate(mission.RewardsCooldownTime)
+        }));
     }
     if (client.PeriodicMissionCompletions !== undefined) {
         db.PeriodicMissionCompletions = client.PeriodicMissionCompletions.map(convertPeriodicMissionCompletion);
@@ -800,7 +807,12 @@ const convertTailorShop = (client: ITailorShop): ITailorShopDatabase => {
 };
 
 export const importPersonalRooms = (db: IPersonalRoomsDatabase, client: Partial<IGetShipResponse>): void => {
-    if (client.Ship?.Rooms) db.Ship = convertShip(client.Ship);
+    if (client.Ship?.Rooms) {
+        db.Ship = convertShip(client.Ship);
+    } else if (client.Ship?.Features) {
+        // Ship in inventory.php only has Features, the full one is in getShip.php
+        db.Ship.Features = client.Ship.Features;
+    }
     if (client.Apartment !== undefined) db.Apartment = convertApartment(client.Apartment);
     if (client.TailorShop !== undefined) db.TailorShop = convertTailorShop(client.TailorShop);
 };

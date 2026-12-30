@@ -5,12 +5,14 @@ import type {
     IBundle,
     ICreditBundle,
     IDefaultUpgrade,
+    IFocusUpgrade,
     IInboxMessage,
     IKey,
     IMissionReward,
     IPowersuit,
     IRecipe,
     IRegion,
+    IReward,
     ISyndicate,
     IUpgrade,
     IVendor,
@@ -43,6 +45,8 @@ import {
     ExportDojoRecipes,
     ExportDrones,
     ExportFlavour,
+    ExportFusionBundles,
+    ExportFocusUpgrades,
     ExportGear,
     ExportKeys,
     ExportRailjackWeapons,
@@ -58,6 +62,7 @@ import {
     ExportWarframes,
     ExportWeapons
 } from "warframe-public-export-plus";
+import supplementalUpgradesJson from "../../static/fixed_responses/supplementalUpgrades.json" with { type: "json" };
 import dict_en_supp from "../../static/fixed_responses/supplementalDict/en.json" with { type: "json" };
 import dict_de_supp from "../../static/fixed_responses/supplementalDict/de.json" with { type: "json" };
 import dict_es_supp from "../../static/fixed_responses/supplementalDict/es.json" with { type: "json" };
@@ -82,6 +87,7 @@ import { promises as fs, existsSync, readdirSync, readFileSync } from "fs";
 import path from "path";
 import { BV_LATEST } from "../constants/gameVersions.ts";
 import type { TInventorySlot } from "../types/inventoryTypes/inventoryTypes.ts";
+import type { ILegacyLoginReward } from "../types/loginTypes.ts";
 import { shouldDoServerQol } from "./configService.ts";
 import {
     buildLabelToVersionInt,
@@ -1235,6 +1241,7 @@ export const supplementalSuits: Record<string, IPowersuit> = {
 };
 
 export const supplementalUpgrades: Record<string, IUpgrade> = {
+    ...(supplementalUpgradesJson as Record<string, IUpgrade>),
     // removed in 2017.03.06.29.02.13
     "/Lotus/Upgrades/Mods/Aura/PlayerElectricityImmunityAuraMod": {
         name: "/Lotus/Language/Items/PlayerElectricityImmunityBuffName",
@@ -1528,6 +1535,50 @@ export const supplementalKeys: Record<string, IKey> = {
             minEnemyLevel: 25,
             maxEnemyLevel: 35
         }
+    },
+    "/Lotus/Types/Keys/DisruptionEventKeyA": {
+        parentName: "/Lotus/Types/Game/KeyItem",
+        codexSecret: true,
+        missionReward: {
+            droptable: "/Lotus/Types/Game/MissionDecks/DisruptionMissionRewards/DisruptionRewards"
+        },
+        mission: {
+            minEnemyLevel: 15,
+            maxEnemyLevel: 20
+        }
+    },
+    "/Lotus/Types/Keys/DisruptionEventKeyB": {
+        parentName: "/Lotus/Types/Game/KeyItem",
+        codexSecret: true,
+        missionReward: {
+            droptable: "/Lotus/Types/Game/MissionDecks/DisruptionMissionRewards/DisruptionRewards"
+        },
+        mission: {
+            minEnemyLevel: 20,
+            maxEnemyLevel: 25
+        }
+    },
+    "/Lotus/Types/Keys/DisruptionEventKeyC": {
+        parentName: "/Lotus/Types/Game/KeyItem",
+        codexSecret: true,
+        missionReward: {
+            droptable: "/Lotus/Types/Game/MissionDecks/DisruptionMissionRewards/DisruptionRewards"
+        },
+        mission: {
+            minEnemyLevel: 25,
+            maxEnemyLevel: 35
+        }
+    },
+    "/Lotus/Types/Keys/DisruptionEventKeyD": {
+        parentName: "/Lotus/Types/Game/KeyItem",
+        codexSecret: true,
+        missionReward: {
+            droptable: "/Lotus/Types/Game/MissionDecks/DisruptionMissionRewards/DisruptionRewards"
+        },
+        mission: {
+            minEnemyLevel: 40,
+            maxEnemyLevel: 50
+        }
     }
 };
 
@@ -1681,6 +1732,66 @@ const supplementalMissionDecks: Record<string, TMissionDeck> = {
                 itemCount: 1
             }
         ]
+    ],
+    "/Lotus/Types/Game/MissionDecks/DuviriEncounterRewards/DuviriMurmurEventResourceRewards": [
+        [
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 18,
+                probability: 0.195
+            },
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 19,
+                probability: 0.195
+            },
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 20,
+                probability: 0.22
+            },
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 21,
+                probability: 0.195
+            },
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 22,
+                probability: 0.195
+            }
+        ],
+        []
+    ],
+    "/Lotus/Types/Game/MissionDecks/DuviriEncounterRewards/DuviriMurmurEventSteelResourceRewards": [
+        [
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 22,
+                probability: 0.195
+            },
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 23,
+                probability: 0.195
+            },
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 24,
+                probability: 0.22
+            },
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 25,
+                probability: 0.195
+            },
+            {
+                type: "/Lotus/StoreItems/Types/Gameplay/DuviriMITW/Resources/DuviriMurmurItemEvent",
+                itemCount: 26,
+                probability: 0.195
+            }
+        ],
+        []
     ]
 };
 
@@ -4123,6 +4234,10 @@ const legacyBoosterPacksCache = new WeakMap<legacyCacheKey, Partial<IBoosterPack
 const legacySolarMapCache = new WeakMap<legacyCacheKey, Record<string, IRegion>>();
 const legacySyndicatesCache = new WeakMap<legacyCacheKey, ISyndicate>();
 const legacyVendorsCache = new WeakMap<legacyCacheKey, IVendor>();
+const legacyLoginRewardsCache = new WeakMap<legacyCacheKey, ILegacyLoginReward[]>();
+const legacySortieRewardsCache = new WeakMap<legacyCacheKey, IReward[]>();
+const legacyRaidRewardsCache = new WeakMap<legacyCacheKey, Record<string, TMissionDeck>>();
+const legacyFocusCostsCache = new WeakMap<legacyCacheKey, Record<string, number>>();
 
 const getLegacyCacheKey = (target: string, version: string): legacyCacheKey => {
     const id = `${target}:${version}`;
@@ -4190,11 +4305,30 @@ const getLegacyDataSync = <T>(cache: WeakMap<legacyCacheKey, T>, target: string,
 const getLegacyBoosterPackData = async (target: string, version: string): Promise<Partial<IBoosterPack>> =>
     await getLegacyData<Partial<IBoosterPack>>(legacyBoosterPacksCache, target, version);
 
-const getLegacySolarMapData = async (target: string, version: string): Promise<Record<string, IRegion>> =>
-    await getLegacyData<Record<string, IRegion>>(legacySolarMapCache, target, version);
-
 const getLegacySyndicateData = async (target: string, version: string): Promise<ISyndicate> =>
     await getLegacyData<ISyndicate>(legacySyndicatesCache, target, version);
+
+export const getLegacyLoginRewardsManifest = async (buildVersion: number): Promise<ILegacyLoginReward[]> => {
+    const target = "LotusLoginRewardsManifest";
+    const version =
+        (await getLegacyDataVersion(target, buildVersion)) ??
+        (await getLegacyData<string[]>(legacyIndexCache, target, "index"))[0];
+    return await getLegacyData<ILegacyLoginReward[]>(legacyLoginRewardsCache, target, version);
+};
+
+export const getFocusUpgradeUnlockCost = async (
+    focusType: string,
+    buildVersion: number
+): Promise<number | undefined> => {
+    if (buildVersion < gameToBuildVersionInt["31.5.0"]) {
+        const target = "ExportFocusUpgrades";
+        const version =
+            (await getLegacyDataVersion(target, buildVersion)) ??
+            (await getLegacyData<string[]>(legacyIndexCache, target, "index"))[0];
+        return (await getLegacyData<Record<string, number>>(legacyFocusCostsCache, target, version))[focusType];
+    }
+    return (ExportFocusUpgrades[focusType] as IFocusUpgrade | undefined)?.baseFocusPointCost;
+};
 
 const getLegacyRandomProjectionData = (buildVersion: number): Partial<IBoosterPack> => {
     const key = getLegacyCacheKey("RandomProjection", String(buildVersion));
@@ -4213,6 +4347,7 @@ const getLegacyRandomProjectionData = (buildVersion: number): Partial<IBoosterPa
             return (
                 !baroRelics.includes(ItemType) &&
                 !["Railjack", "Baro"].some(x => ItemType.includes(x)) &&
+                !relic.rewardManifest.startsWith("/Lotus/Types/Game/MissionDecks/HMTauRelics/") &&
                 ["Axi", "Neo", "Meso", "Lith"].includes(relic.era) &&
                 relic.quality === "VPQ_BRONZE" &&
                 iBuildVersion <= buildVersion &&
@@ -5796,7 +5931,63 @@ export const getMissionDeck = (uniqueName: string, buildVersion: number): Readon
     if (buildVersion < gameToBuildVersionInt["26.0.0"] && uniqueName in preU26SpyMissionDecks) {
         return preU26SpyMissionDecks[uniqueName];
     }
+    if (uniqueName.startsWith("/Lotus/Types/Game/MissionDecks/RaidRewards/")) {
+        const target = "RaidRewards";
+        const version = getLegacyDataVersionSync(target, buildVersion);
+        if (version) {
+            return getLegacyDataSync(legacyRaidRewardsCache, target, version)[uniqueName];
+        }
+    }
     return ExportRewards[uniqueName] ?? supplementalMissionDecks[uniqueName];
+};
+
+export const getSortieRewardsManifest = (buildVersion: number): string => {
+    if (buildVersion < gameToBuildVersionInt["18.1.0"]) {
+        return "/Lotus/Types/Game/MissionDecks/SortieRewards"; // Season 1
+    }
+    if (buildVersion < gameToBuildVersionInt["18.2.0"]) {
+        return "/Lotus/Types/Game/MissionDecks/SortieRewardsB"; // Season 2
+    }
+    if (buildVersion < gameToBuildVersionInt["18.4.5"]) {
+        return "/Lotus/Types/Game/MissionDecks/SortieRewardsC"; // Season 3
+    }
+    if (buildVersion < gameToBuildVersionInt["18.5.0"]) {
+        return "/Lotus/Types/Game/MissionDecks/SortieRewardsD"; // Season 4
+    }
+    if (buildVersion < gameToBuildVersionInt["18.7.1"]) {
+        return "/Lotus/Types/Game/MissionDecks/SortieRewardsE"; // Season 5
+    }
+    if (buildVersion < gameToBuildVersionInt["18.16.0"]) {
+        return "/Lotus/Types/Game/MissionDecks/SortieRewardsF"; // Season 6
+    }
+    if (buildVersion < gameToBuildVersionInt["18.18.0"]) {
+        return "/Lotus/Types/Game/MissionDecks/SortieRewardsG"; // Season 7
+    }
+    if (buildVersion < gameToBuildVersionInt["18.18.5"]) {
+        return "/Lotus/Types/Game/MissionDecks/SortieRewardsH"; // Season 8
+    }
+    if (buildVersion < gameToBuildVersionInt["19.0.0"]) {
+        return "/Lotus/Types/Game/MissionDecks/SortieRewardsI"; // Season 9
+    }
+    return "/Lotus/Types/Game/MissionDecks/SortieRewards";
+};
+
+export const getSortieRewards = (buildVersion: number): readonly IReward[] => {
+    if (buildVersion < gameToBuildVersionInt["35.1.0"]) {
+        const target = "SortieRewards";
+        const version = getLegacyDataVersionSync(target, buildVersion);
+        if (version) {
+            return getLegacyDataSync<IReward[]>(legacySortieRewardsCache, target, version);
+        }
+    }
+    return ExportRewards["/Lotus/Types/Game/MissionDecks/SortieRewards"][0];
+};
+
+export const getFusionPoints = (uniqueName: string): number | undefined => {
+    if (uniqueName == "/Lotus/Upgrades/Mods/FusionBundles/RareLvl5FusionBundle") {
+        return 78; // Only existed in U18.18.0
+    }
+    return uniqueName in ExportFusionBundles ? ExportFusionBundles[uniqueName].fusionPoints : undefined;
 };
 
 export const getCreditBundle = (uniqueName: string): ICreditBundle | undefined => {
@@ -5980,7 +6171,10 @@ export const getRegion = async (uniqueName: string, buildVersion: number): Promi
     return regions[uniqueName];
 };
 
-export const getRegions = async (buildVersion: number): Promise<Record<string, IRegion>> => {
+export const getRegions = (buildVersion: number): Promise<Record<string, IRegion>> =>
+    Promise.resolve(getRegionsSync(buildVersion));
+
+export const getRegionsSync = (buildVersion: number): Record<string, IRegion> => {
     // after U27.2.0 OriginSolarMapRedux moved to binary format, so we don't have data for it
     if (buildVersion <= gameToBuildVersionInt["27.2.0"]) {
         const target =
@@ -5989,9 +6183,9 @@ export const getRegions = async (buildVersion: number): Promise<Record<string, I
                 : buildVersion < gameToBuildVersionInt["18.16.0"]
                   ? "OriginSolarMap"
                   : "OriginSolarMapRedux";
-        const version = await getLegacyDataVersion(target, buildVersion);
+        const version = getLegacyDataVersionSync(target, buildVersion);
         if (version) {
-            return await getLegacySolarMapData(target, version);
+            return getLegacyDataSync<Record<string, IRegion>>(legacySolarMapCache, target, version);
         }
     }
     return ExportRegions;

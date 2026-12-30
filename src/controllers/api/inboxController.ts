@@ -50,7 +50,7 @@ export const inboxController: RequestHandler = async (req, res) => {
             res.end();
             return;
         }
-        const inventoryChanges = await readMessage(account, message);
+        const inventoryChanges = await readMessage(account, message, buildVersion);
         if (inventoryChanges) {
             res.json({ InventoryChanges: inventoryChanges });
         } else {
@@ -138,7 +138,8 @@ const createNewEventMessages = async (account: TAccountDocument, buildVersion: n
             msg: "/Lotus/Language/Items/EventDoubleCreditsDesc",
             icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png",
             startDate: new Date(),
-            CrossPlatform: true
+            CrossPlatform: true,
+            minBuildVersion: gameToBuildVersionInt["10.3.3"]
         });
     }
     if (config.worldState?.affinityBoostMultiplier && claimEventMessage(account, "affinityBoost")) {
@@ -149,7 +150,8 @@ const createNewEventMessages = async (account: TAccountDocument, buildVersion: n
             msg: "/Lotus/Language/Items/EventDoubleAffinityDesc",
             icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png",
             startDate: new Date(),
-            CrossPlatform: true
+            CrossPlatform: true,
+            minBuildVersion: gameToBuildVersionInt["10.3.3"]
         });
     }
     if (config.worldState?.resourceBoostMultiplier && claimEventMessage(account, "resourceBoost")) {
@@ -160,7 +162,8 @@ const createNewEventMessages = async (account: TAccountDocument, buildVersion: n
             msg: "/Lotus/Language/Items/EventDoubleResourceDesc",
             icon: "/Lotus/Interface/Icons/Npcs/Lotus_d.png",
             startDate: new Date(),
-            CrossPlatform: true
+            CrossPlatform: true,
+            minBuildVersion: gameToBuildVersionInt["21.0.0"]
         });
     }
     if (config.worldState?.galleonOfGhouls && claimEventMessage(account, "galleonOfGhouls")) {
@@ -220,6 +223,24 @@ const createNewEventMessages = async (account: TAccountDocument, buildVersion: n
             startDate: new Date(),
             CrossPlatform: true,
             minBuildVersion: gameToBuildVersionInt["14.0.0"]
+        });
+    }
+    if (
+        config.worldState?.pyrusProject &&
+        buildVersion >= gameToBuildVersionInt["23.6.0"] &&
+        buildVersion < gameToBuildVersionInt["29.10.0"] &&
+        claimEventMessage(account, "pyrusProject")
+    ) {
+        newEventMessages.push({
+            sndr: "/Lotus/Language/Syndicates/SteelMeridianName",
+            sub: "/Lotus/Language/RelayReconstruction/RelayReconIntroSubject",
+            msg: "/Lotus/Language/RelayReconstruction/RelayReconIntroBody",
+            icon: "/Lotus/Interface/Icons/Player/Syndicates/SteelMeridianAvatar.png",
+            transmission: "/Lotus/Sounds/Dialog/RelayReconstruction/DCressaIntro0010SteelM",
+            att: ["/Lotus/StoreItems/Types/Recipes/Components/RelayThermicStrutBlueprint"],
+            startDate: new Date(),
+            CrossPlatform: true,
+            minBuildVersion: gameToBuildVersionInt["23.6.0"]
         });
     }
     if (config.worldState?.epochOperationTaubound && claimEventMessage(account, "epochOperationTaubound")) {

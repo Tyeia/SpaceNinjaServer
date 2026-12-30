@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import { ExportSyndicates } from "warframe-public-export-plus";
-import type { ISyndicate, TStandingLimitBin } from "warframe-public-export-plus";
+import type { ISyndicate } from "warframe-public-export-plus";
+import { standingLimitBinToInventoryKey } from "../../helpers/dailyAffiliationHelpers.ts";
 import { syndicateTags } from "../../services/itemDataService.ts";
 import {
     accountCheatBooleans,
@@ -12,7 +13,7 @@ import { qolConfigIntroducedIn, serverCheatBooleans, worldStateNumberOptions } f
 import { circuitGameModes } from "../../types/worldStateTypes.ts";
 import { configAlerts } from "../../constants/configAlerts.ts";
 import { lunarNewYearFlashSales } from "../../constants/flashSales.ts";
-import { anniversaryGoalsByWeek } from "../../constants/anniversary.ts";
+import { anniversaryDefaultYear, anniversaryEvents } from "../../constants/anniversary.ts";
 import { baroRelayNodes, evilBaroDefaultYear, evilBaroEvents } from "../../constants/baro.ts";
 import { constructionEventRelays } from "../../constants/constructionEvents.ts";
 import { duviriMoods } from "../../constants/duviri.ts";
@@ -20,17 +21,15 @@ import { duviriMoods } from "../../constants/duviri.ts";
 type TWebuiLoc = Record<string, string>;
 
 function locAttrs(key: string, replace?: string): TWebuiLoc {
-    return replace === undefined ? { "data-loc": key } : { "data-loc": key, "data-loc-replace": replace };
+    return { "data-loc": replace === undefined ? key : `{${key}:loc:VAL=${replace}}` };
 }
 
 function itemMapAttrs(key: string, replace?: string): TWebuiLoc {
-    return replace === undefined
-        ? { "data-loc-itemMap": key }
-        : { "data-loc-itemMap": key, "data-loc-replace": replace };
+    return { "data-loc": replace === undefined ? `{${key}:itemMap}` : `{${key}:itemMap:VAL=${replace}}` };
 }
 
 function itemMapTcAttrs(key: string): TWebuiLoc {
-    return { "data-loc-itemMap-tc": key };
+    return locAttrs(`{${key}:itemMap:tc}`);
 }
 
 function placeholderAttrs(key: string): TWebuiLoc {
@@ -38,17 +37,21 @@ function placeholderAttrs(key: string): TWebuiLoc {
 }
 
 function descAttrs(key: string): TWebuiLoc {
-    return { "data-loc-title": key };
+    return { "data-loc-title": `{${key}:loc}` };
 }
 
 function toDisableAttrs(value: number): TWebuiLoc {
-    return { "data-loc-title": "general_toDisable", "data-loc-title-replace": String(value) };
+    return { "data-loc-title": `{general_toDisable:loc:VAL=${value}}` };
+}
+
+function fromVersionAttrs(version: string): TWebuiLoc {
+    return { "data-loc-title": `{general_worksFromVersion:loc:VAL=${version}}` };
 }
 
 type TServerCheat = {
     key: string;
     label?: TWebuiLoc; // defaults to "worldState_<option name>"
-    note?: TWebuiLoc; // shown as a (!) icon after the label, its text is shown as a tooltip on hover
+    note?: TWebuiLoc[]; // shown as a (!) icon after the label, combined text is shown as a tooltip on hover
     sameRow?: true; // shown in the same row as the previous option
     sameGroup?: true; // toggle shown in the same wrapping row as the previous one
     groupLabel?: TWebuiLoc; // heading of the group that this option starts
@@ -65,7 +68,14 @@ type TServerCheat = {
           // If omitted, the WebUI fills the values from getItemLists.
           values?: (string | { value: string; label: TWebuiLoc })[];
       }
-    | { type: "int" | "float"; default?: number; min?: number; max?: number; step?: number }
+    | {
+          type: "int" | "float";
+          default?: number;
+          min?: number;
+          max?: number;
+          step?: number;
+          unit?: "percent" | "minute" | "hour" | "day";
+      }
     | {
           type: "stringArray";
           values?: readonly string[];
@@ -128,7 +138,7 @@ const relayEventCheats = (): TServerCheat[] =>
             { value: "FC_CORPUS", label: itemMapAttrs("/Lotus/Language/Menu/CorpusRazorbackProject") },
             { value: "disabled", label: locAttrs("disabled") }
         ],
-        label: locAttrs("worldState_relayEvent", relay.VictimNode),
+        label: locAttrs("worldState_relayEvent", `{${relay.VictimNode}:itemMap}`),
         ...(i % 2 == 1 ? { sameRow: true } : {})
     }));
 
@@ -284,24 +294,24 @@ const serverCheats = {
                 key: "worldState.creditBoostMultiplier",
                 type: "int",
                 ...worldStateNumberOptions.creditBoostMultiplier,
-                note: toDisableAttrs(0)
+                note: [fromVersionAttrs("9.5"), toDisableAttrs(0)]
             },
             {
                 key: "worldState.affinityBoostMultiplier",
                 type: "int",
                 ...worldStateNumberOptions.affinityBoostMultiplier,
-                note: toDisableAttrs(0)
+                note: [fromVersionAttrs("9.5"), toDisableAttrs(0)]
             },
             {
                 key: "worldState.resourceBoostMultiplier",
                 type: "int",
                 ...worldStateNumberOptions.resourceBoostMultiplier,
-                note: toDisableAttrs(0)
+                note: [fromVersionAttrs("10.8"), toDisableAttrs(0)]
             },
             {
                 key: "worldState.resourceBoostAffectsAllPickups",
                 type: "boolean",
-                note: descAttrs("worldState_resourceBoostAffectsAllPickupsDesc"),
+                note: [descAttrs("worldState_resourceBoostAffectsAllPickupsDesc")],
                 sameRow: true
             }
         ]
@@ -367,6 +377,135 @@ const serverCheats = {
     nightwaveExcludedChallenges: {
         options: [{ key: "worldState.nightwaveExcludedChallenges", type: "itemList", itemList: "NightwaveChallenges" }]
     },
+    nightwaveWolf: {
+        options: [
+            {
+                key: "worldState.nightwaveWolfSpawnChance",
+                type: "float",
+                ...worldStateNumberOptions.nightwaveWolfSpawnChance,
+                unit: "percent",
+                note: [descAttrs("worldState_nightwaveWolfSpawnChanceDesc")]
+            },
+            {
+                key: "worldState.nightwaveWolfSpawnChanceBonus",
+                type: "float",
+                ...worldStateNumberOptions.nightwaveWolfSpawnChanceBonus,
+                unit: "percent",
+                note: [descAttrs("worldState_nightwaveWolfSpawnChanceBonusDesc")]
+            },
+            {
+                key: "worldState.nightwaveWolfSpawnChanceBonusMinLevel",
+                type: "int",
+                ...worldStateNumberOptions.nightwaveWolfSpawnChanceBonusMinLevel,
+                sameRow: true,
+                note: [descAttrs("worldState_nightwaveWolfSpawnChanceBonusMinLevelDesc")]
+            },
+            {
+                key: "worldState.nightwaveWolfFugitiveCount",
+                type: "int",
+                ...worldStateNumberOptions.nightwaveWolfFugitiveCount,
+                note: [descAttrs("worldState_nightwaveWolfFugitiveCountDesc")]
+            },
+            {
+                key: "worldState.nightwaveFugitiveGroupSize",
+                type: "int",
+                ...worldStateNumberOptions.nightwaveFugitiveGroupSize,
+                sameRow: true,
+                note: [descAttrs("worldState_nightwaveFugitiveGroupSizeDesc")]
+            },
+            {
+                key: "worldState.nightwaveFugitiveSpawnInterval",
+                type: "int",
+                ...worldStateNumberOptions.nightwaveFugitiveSpawnInterval,
+                unit: "minute",
+                note: [descAttrs("worldState_nightwaveFugitiveSpawnIntervalDesc")]
+            },
+            {
+                key: "worldState.nightwaveFugitiveMinGap",
+                type: "float",
+                ...worldStateNumberOptions.nightwaveFugitiveMinGap,
+                unit: "minute",
+                sameRow: true,
+                note: [descAttrs("worldState_nightwaveFugitiveMinGapDesc")]
+            },
+            {
+                key: "worldState.nightwaveFugitiveRewardMultiplier",
+                type: "float",
+                ...worldStateNumberOptions.nightwaveFugitiveRewardMultiplier,
+                note: [fromVersionAttrs("25.7"), descAttrs("worldState_nightwaveFugitiveRewardMultiplierDesc")]
+            }
+        ]
+    },
+    nightwaveEmissary: {
+        options: [
+            {
+                key: "worldState.nightwaveDevotedSpawnChance",
+                type: "float",
+                ...worldStateNumberOptions.nightwaveDevotedSpawnChance,
+                unit: "percent",
+                note: [descAttrs("worldState_nightwaveDevotedSpawnChanceDesc")]
+            },
+            {
+                key: "worldState.nightwaveZealotRewardMultiplier",
+                type: "float",
+                ...worldStateNumberOptions.nightwaveZealotRewardMultiplier,
+                sameRow: true,
+                note: [descAttrs("worldState_nightwaveZealotRewardMultiplierDesc")]
+            },
+            {
+                key: "worldState.nightwaveZealotSpawnInterval",
+                type: "int",
+                ...worldStateNumberOptions.nightwaveZealotSpawnInterval,
+                unit: "minute",
+                note: [descAttrs("worldState_nightwaveZealotSpawnIntervalDesc")]
+            },
+            {
+                key: "worldState.nightwaveZealotMinGap",
+                type: "float",
+                ...worldStateNumberOptions.nightwaveZealotMinGap,
+                unit: "minute",
+                sameRow: true,
+                note: [descAttrs("worldState_nightwaveZealotMinGapDesc")]
+            },
+            {
+                key: "worldState.nightwaveInfestedInvasions",
+                type: "boolean",
+                note: [descAttrs("worldState_nightwaveInfestedInvasionsDesc")]
+            }
+        ]
+    },
+    nightwaveGlassmaker: {
+        options: [
+            {
+                key: "worldState.nightwaveGlassmakerFissureInterval",
+                type: "int",
+                ...worldStateNumberOptions.nightwaveGlassmakerFissureInterval,
+                unit: "minute",
+                note: [descAttrs("worldState_nightwaveGlassmakerFissureIntervalDesc")]
+            },
+            {
+                key: "worldState.nightwaveGlassmakerFissureMinGap",
+                type: "float",
+                ...worldStateNumberOptions.nightwaveGlassmakerFissureMinGap,
+                unit: "minute",
+                sameRow: true,
+                note: [descAttrs("worldState_nightwaveGlassmakerFissureMinGapDesc")]
+            },
+            {
+                key: "worldState.nightwaveGlassmakerTargets",
+                type: "int",
+                ...worldStateNumberOptions.nightwaveGlassmakerTargets,
+                note: [descAttrs("worldState_nightwaveGlassmakerTargetsDesc")]
+            },
+            {
+                key: "worldState.nightwaveGlassmakerTargetsAtLevel100",
+                type: "int",
+                ...worldStateNumberOptions.nightwaveGlassmakerTargetsAtLevel100,
+                sameRow: true,
+                note: [descAttrs("worldState_nightwaveGlassmakerTargetsAtLevel100Desc")]
+            }
+        ]
+    },
     invasionsAndConstruction: {
         options: [
             {
@@ -391,28 +530,33 @@ const serverCheats = {
                 key: "worldState.invasionSimulatedHours",
                 type: "int",
                 ...worldStateNumberOptions.invasionSimulatedHours,
-                note: toDisableAttrs(0)
+                unit: "hour",
+                note: [toDisableAttrs(0)]
             },
             {
                 key: "worldState.invasionSpreadHours",
                 type: "int",
                 ...worldStateNumberOptions.invasionSpreadHours,
-                note: toDisableAttrs(0)
+                unit: "hour",
+                note: [toDisableAttrs(0)]
             },
             {
                 key: "worldState.invasionRestHoursOverride",
                 type: "int",
-                ...worldStateNumberOptions.invasionRestHoursOverride
+                ...worldStateNumberOptions.invasionRestHoursOverride,
+                unit: "hour"
             },
             {
                 key: "worldState.constructionPctPerDay",
                 type: "float",
-                ...worldStateNumberOptions.constructionPctPerDay
+                ...worldStateNumberOptions.constructionPctPerDay,
+                unit: "percent"
             },
             {
                 key: "worldState.constructionPctPerWin",
                 type: "float",
                 ...worldStateNumberOptions.constructionPctPerWin,
+                unit: "percent",
                 sameRow: true
             },
             ...relayEventCheats(),
@@ -425,6 +569,7 @@ const serverCheats = {
                 key: "worldState.constructionEventDays",
                 type: "int",
                 ...worldStateNumberOptions.constructionEventDays,
+                unit: "day",
                 sameRow: true
             }
         ]
@@ -470,10 +615,20 @@ const serverCheats = {
                 ]
             },
             {
+                key: "worldState.pyrusProject",
+                type: "boolean",
+                label: itemMapTcAttrs("/Lotus/Language/RelayReconstruction/RelayTitle")
+            },
+            {
                 key: "worldState.longShadow",
                 type: "boolean",
                 label: itemMapAttrs("/Lotus/Language/G1Quests/ProjectNightwatchTacAlertTitle"),
                 incompatibleWith: ["worldState.anniversary"]
+            },
+            {
+                key: "worldState.hostileMergers",
+                type: "boolean",
+                label: itemMapTcAttrs("/Lotus/Language/Events/AmalgamEventName")
             },
             {
                 key: "worldState.hallowedFlame",
@@ -494,12 +649,6 @@ const serverCheats = {
                 key: "worldState.breedingGrounds",
                 type: "boolean",
                 label: itemMapAttrs("/Lotus/Language/G1Quests/InfestedCorpusHiveEventName")
-            },
-            {
-                key: "unfaithfulBugFixes.giveBreedingGroundsRewardsAtSum",
-                type: "boolean",
-                note: descAttrs("worldState_giveBreedingGroundsRewardsAtSumDesc"),
-                sameGroup: true
             },
             {
                 key: "worldState.wolfHunt",
@@ -574,7 +723,7 @@ const serverCheats = {
                 default: "null",
                 values: [
                     { value: "null", label: locAttrs("disabled") },
-                    ...anniversaryGoalsByWeek.map((_, i) => ({
+                    ...anniversaryEvents[anniversaryDefaultYear].weeks.map((_, i) => ({
                         value: String(i),
                         label: locAttrs("worldState_week", String(i + 1))
                     }))
@@ -589,6 +738,15 @@ const serverCheats = {
                     "worldState.longShadow",
                     "worldState.orphixVenom"
                 ]
+            },
+            {
+                key: "worldState.anniversaryYear",
+                type: "enum",
+                default: String(anniversaryDefaultYear),
+                values: Object.keys(anniversaryEvents)
+                    .reverse()
+                    .map(year => ({ value: year, label: locAttrs("worldState_from_year", year) })),
+                sameRow: true
             },
             {
                 key: "worldState.ghoulEmergenceOverride",
@@ -625,7 +783,10 @@ const serverCheats = {
                     { value: "all", label: locAttrs("worldState_allAtOnce") },
                     ...Object.keys(lunarNewYearFlashSales).map(year => ({
                         value: year,
-                        label: locAttrs("worldState_lunarNewYearEntry", year)
+                        label: locAttrs(
+                            "worldState_lunarNewYearEntry",
+                            `${year}|ANIMAL={worldState_lunarNewYearAnimal${((parseInt(year) - 4) % 12) + 1}:loc}`
+                        )
                     }))
                 ],
                 label: itemMapAttrs("/Lotus/Language/Store/LunarNewYearSearchTag")
@@ -712,7 +873,7 @@ const serverCheats = {
                 key: "worldState.communitySynthesisTarget",
                 type: "int",
                 ...worldStateNumberOptions.communitySynthesisTarget,
-                note: toDisableAttrs(0)
+                note: [toDisableAttrs(0)]
             },
             {
                 key: "worldState.communitySynthesisProgress",
@@ -758,8 +919,18 @@ const serverCheats = {
 } satisfies Record<string, IServerCheatCard>;
 
 const serverCheatsLayout: (keyof typeof serverCheats)[][] = [
-    ["server", "actions", "relaysAndVendors", "boosters", "rotations", "nightwaveExcludedChallenges", "featuredGuilds"],
-    ["alerts", "events", "invasionsAndConstruction"]
+    [
+        "server",
+        "actions",
+        "relaysAndVendors",
+        "boosters",
+        "rotations",
+        "nightwaveExcludedChallenges",
+        "nightwaveWolf",
+        "nightwaveEmissary",
+        "nightwaveGlassmaker"
+    ],
+    ["alerts", "events", "invasionsAndConstruction", "featuredGuilds"]
 ];
 
 for (const name of Object.keys(serverCheats)) {
@@ -772,46 +943,18 @@ const supportedSyndicates = Object.entries(ExportSyndicates)
     .filter(([, syndicate]) => !["STANDING_LIMIT_BIN_KAHL", "STANDING_LIMIT_BIN_PVP"].includes(syndicate.dailyLimitBin))
     .map(([tag]) => tag);
 
-const knownSyndicateBinOrder: TStandingLimitBin[] = [
-    "STANDING_LIMIT_BIN_NORMAL",
-    "STANDING_LIMIT_BIN_PVP",
-    "STANDING_LIMIT_BIN_LIBRARY",
-    "STANDING_LIMIT_BIN_CETUS",
-    "STANDING_LIMIT_BIN_QUILLS",
-    "STANDING_LIMIT_BIN_SOLARIS",
-    "STANDING_LIMIT_BIN_VENTKIDS",
-    "STANDING_LIMIT_BIN_VOX",
-    "STANDING_LIMIT_BIN_ENTRATI",
-    "STANDING_LIMIT_BIN_NECRALOID",
-    "STANDING_LIMIT_BIN_CAVIA",
-    "STANDING_LIMIT_BIN_ZARIMAN",
-    "STANDING_LIMIT_BIN_HEX"
-];
-
-const hiddenSyndicateBins: TStandingLimitBin[] = ["STANDING_LIMIT_BIN_KAHL"];
-
-const syndicateBinOrder: TStandingLimitBin[] = [
-    ...knownSyndicateBinOrder,
-    ...new Set(
-        Object.values(ExportSyndicates)
-            .map(syndicate => syndicate.dailyLimitBin)
-            .filter(
-                bin =>
-                    bin != "STANDING_LIMIT_BIN_NONE" &&
-                    !knownSyndicateBinOrder.includes(bin) &&
-                    !hiddenSyndicateBins.includes(bin)
-            )
-    ),
+const syndicateBinOrder = [
+    ...Object.keys(standingLimitBinToInventoryKey).filter(bin => bin != "STANDING_LIMIT_BIN_KAHL"),
     "STANDING_LIMIT_BIN_NONE"
 ];
 
-const syndicateBinLabels: Partial<Record<TStandingLimitBin, string>> = {
+const syndicateBinLabels: Partial<Record<string, string>> = {
     STANDING_LIMIT_BIN_NORMAL: "syndicates_dailyLimitBin_normal",
     STANDING_LIMIT_BIN_NONE: "syndicates_dailyLimitBin_none"
 };
 
 interface IWebuiSyndicateBin {
-    bin: TStandingLimitBin;
+    bin: string;
     label?: string;
     syndicates: string[];
     nightwave?: true;
@@ -834,18 +977,13 @@ const syndicateBins: IWebuiSyndicateBin[] = syndicateBinOrder.flatMap(bin => {
 const getCheatLabel = (cheat: TServerCheat): TWebuiLoc =>
     cheat.label ?? locAttrs("worldState_" + cheat.key.split(".")[1]);
 
-const getCheatLabelKey = (cheat: TServerCheat): string => {
-    const label = getCheatLabel(cheat);
-    const attr = ["data-loc-itemMap", "data-loc-itemMap-tc", "data-loc"].find(attr => attr in label);
-    return attr ? label[attr] : cheat.key;
-};
-
-interface IWebuiServerCheatCard extends IServerCheatCard {
+interface IWebuiServerCheatCard extends Omit<IServerCheatCard, "options"> {
+    options: (Omit<TServerCheat, "note" | "incompatibleWith"> & { note?: TWebuiLoc })[];
     column: number;
 }
 
 const toWebuiCheats = (): Record<string, IWebuiServerCheatCard> => {
-    const cards: Record<string, IWebuiServerCheatCard> = Object.fromEntries(
+    const cards: Record<string, IServerCheatCard & { column: number }> = Object.fromEntries(
         serverCheatsLayout.flatMap((names, column) =>
             names.map(name => [name, { ...serverCheats[name], column }] as const)
         )
@@ -858,16 +996,24 @@ const toWebuiCheats = (): Record<string, IWebuiServerCheatCard> => {
             name,
             {
                 ...card,
-                options: card.options.map(({ incompatibleWith, ...rest }) => {
-                    const cheat = { ...rest, label: getCheatLabel(rest) };
-                    if (!incompatibleWith) {
-                        return cheat;
+                options: card.options.map(({ incompatibleWith, note, ...rest }) => {
+                    const notes = note?.map(x => x["data-loc-title"]) ?? [];
+                    if (incompatibleWith) {
+                        const labels = incompatibleWith.map(key => {
+                            const label = getCheatLabel(cheatsByKey.get(key)!)["data-loc"];
+                            return label.startsWith("{")
+                                ? label.replace(":itemMap}", ":itemMap:tc}")
+                                : `{${label}:loc}`;
+                        });
+                        notes.push(
+                            `{worldState_incompatibleWith:loc:VAL=${labels.join("{general_listSeparator:loc}")}}`
+                        );
                     }
-                    const labelKeys = incompatibleWith.map(key => {
-                        const other = cheatsByKey.get(key);
-                        return other ? getCheatLabelKey(other) : key;
-                    });
-                    return { ...cheat, note: { ...cheat.note, "data-loc-inc": labelKeys.join("|") } };
+                    return {
+                        ...rest,
+                        label: getCheatLabel(rest),
+                        note: notes.length ? { "data-loc-title": notes.join("{general_noteSeparator:loc}") } : undefined
+                    };
                 })
             }
         ])
@@ -883,6 +1029,7 @@ interface IWebuiData {
     };
     serverCheats: Record<string, IWebuiServerCheatCard>;
     syndicateBins: IWebuiSyndicateBin[];
+    uniqueCategories: string[]; // items in these can only be added once
 }
 
 export const getWebuiDataController: RequestHandler = (_req, res) => {
@@ -894,7 +1041,16 @@ export const getWebuiDataController: RequestHandler = (_req, res) => {
             actions: accountCheatActions
         },
         serverCheats: toWebuiCheats(),
-        syndicateBins
+        syndicateBins,
+        uniqueCategories: [
+            "QuestKeys",
+            "EvolutionProgress",
+            "FlavourItems",
+            "WeaponSkins",
+            "Ships",
+            "TechProjects",
+            "VaultDecoRecipes"
+        ]
     };
     res.json(data);
 };
