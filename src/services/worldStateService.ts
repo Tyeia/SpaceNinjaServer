@@ -12,19 +12,16 @@ import sortieTilesets from "../../static/fixed_responses/worldState/sortieTilese
 import sortieTilesetMissions from "../../static/fixed_responses/worldState/sortieTilesetMissions.json" with { type: "json" };
 import syndicateMissions from "../../static/fixed_responses/worldState/syndicateMissions.json" with { type: "json" };
 import darvoDeals from "../constants/darvoDeals.ts";
-import invasionNodes from "../../static/fixed_responses/worldState/invasionNodes.json" with { type: "json" };
-import infestationOnlyInvasionNodes from "../../static/fixed_responses/worldState/infestationOnlyInvasionNodes.json" with { type: "json" };
-import invasionRewards from "../../static/fixed_responses/worldState/invasionRewards.json" with { type: "json" };
 import pvpChallenges from "../../static/fixed_responses/worldState/pvpChallenges.json" with { type: "json" };
 import { EPOCH, KAHL_EPOCH, unixTimesInMs } from "../constants/timeConstants.ts";
 import { applyFeaturedGuildLimits } from "../helpers/featuredGuildHelper.ts";
 import { config, worldStateNumberOptions } from "./configService.ts";
 import { configAlerts, type TConfigAlert, type TConfigAlertKey } from "../constants/configAlerts.ts";
-import { anniversaryGoalsByWeek } from "../constants/anniversary.ts";
+import { anniversaryDefaultYear, anniversaryEvents } from "../constants/anniversary.ts";
 import { constructionEventRelays } from "../constants/constructionEvents.ts";
 import { duviriMoods } from "../constants/duviri.ts";
 import { getRandomElement, getRandomInt, sequentiallyUniqueRandomElement, SRng } from "./rngService.ts";
-import type { IMissionReward, IRegion, ITilesetMission, TFaction, TMissionType } from "warframe-public-export-plus";
+import type { IRegion, ITilesetMission, TFaction, TMissionType } from "warframe-public-export-plus";
 import { ExportRegions, ExportTilesets, ExportRecipes } from "warframe-public-export-plus";
 import type {
     ICalendarDay,
@@ -32,7 +29,7 @@ import type {
     ICalendarSeason,
     IAlert,
     IGoal,
-    IInvasion,
+    ILegacySortie,
     ILiteSortie,
     IPrimeVaultTrader,
     IPrimeVaultTraderOffer,
@@ -57,9 +54,8 @@ import type {
 import { toMongoDate, toMongoDate2, toOid, toOid2, fromMongoDate } from "../helpers/inventoryHelpers.ts";
 import { logger } from "../utils/logger.ts";
 import { sendWsBroadcastToGame } from "./wsService.ts";
-import { isValidObjectId, Types } from "mongoose";
-import type { ITypeCount } from "../types/commonTypes.ts";
-import type { IInvasionCompletion } from "../types/inventoryTypes/inventoryTypes.ts";
+import { isValidObjectId } from "mongoose";
+import type { IMissionDatabase } from "../types/inventoryTypes/inventoryTypes.ts";
 import {
     ConstructionEvent,
     ConstructionProject,
@@ -68,12 +64,19 @@ import {
     IceBladeChampion,
     Invasion
 } from "../models/worldStateModel.ts";
-import { toStoreItem, fromStoreItem, getRegions, getSyndicateSync } from "./itemDataService.ts";
+import {
+    toStoreItem,
+    fromStoreItem,
+    getRegions,
+    getRegionsSync,
+    getSortieRewardsManifest,
+    getSyndicateSync
+} from "./itemDataService.ts";
+import { invasionToClient, updateInvasions } from "./invasionService.ts";
 import { factionToInt, getConquest, getMissionTypeForLegacyOverride } from "./conquestService.ts";
 import { getDescent } from "./descentService.ts";
 import { catBreadHash } from "../helpers/stringHelpers.ts";
 import { Guild } from "../models/guildModel.ts";
-import { Inventory } from "../models/inventoryModels/inventoryModel.ts";
 import { Account } from "../models/loginModel.ts";
 import { Inbox } from "../models/inboxModel.ts";
 import { goalEventMessagesByTag } from "./inboxService.ts";
@@ -482,7 +485,10 @@ export const getSortie = (day: number, buildVersion: number): ISortie => {
             selectedNodes.push({
                 missionType: "MT_ASSASSINATION",
                 modifierType,
-                node: sortieBossNode[boss],
+                node:
+                    boss == "SORTIE_BOSS_LEPHANTIS" && buildVersion < gameToBuildVersionInt["29.0.0"]
+                        ? "SolNode167"
+                        : sortieBossNode[boss],
                 tileset
             });
             continue;
@@ -529,10 +535,111 @@ export const getSortie = (day: number, buildVersion: number): ISortie => {
         _id: { $oid: ((dayStart / 1000) & 0xffffffff).toString(16).padStart(8, "0") + "d4d932c97c0a3acd" },
         Activation: { $date: { $numberLong: dayStart.toString() } },
         Expiry: { $date: { $numberLong: dayEnd.toString() } },
-        Reward: "/Lotus/Types/Game/MissionDecks/SortieRewards",
+        Reward: getSortieRewardsManifest(buildVersion),
         Seed: clientSeed,
         Boss: boss,
         Variants: selectedNodes
+    };
+};
+
+// Before U19.13, the client looked these up by index.
+const legacySortieBosses: TSortieBoss[] = [
+    "SORTIE_BOSS_VOR",
+    "SORTIE_BOSS_HEK",
+    "SORTIE_BOSS_RUK",
+    "SORTIE_BOSS_KELA",
+    "SORTIE_BOSS_KRIL",
+    "SORTIE_BOSS_TYL",
+    "SORTIE_BOSS_JACKAL",
+    "SORTIE_BOSS_ALAD",
+    "SORTIE_BOSS_AMBULAS",
+    "SORTIE_BOSS_HYENA",
+    "SORTIE_BOSS_NEF",
+    "SORTIE_BOSS_RAPTOR",
+    "SORTIE_BOSS_PHORID",
+    "SORTIE_BOSS_LEPHANTIS",
+    "SORTIE_BOSS_INFALAD"
+];
+
+const legacySortieMissionIndexes: Partial<Record<TMissionType, number>> = {
+    MT_EXTERMINATION: 0,
+    MT_SURVIVAL: 1,
+    MT_EXCAVATE: 1,
+    MT_RESCUE: 2,
+    MT_SABOTAGE: 3,
+    MT_INTEL: 4,
+    MT_DEFENSE: 5,
+    MT_MOBILE_DEFENSE: 6,
+    MT_TERRITORY: 7,
+    MT_HIVE: 8,
+    MT_RETRIEVAL: 8
+};
+
+export const LEGACY_SORTIE_ASSASSINATION = 9;
+
+export const getLegacySortie = (day: number, buildVersion: number): ILegacySortie => {
+    const rng = new SRng(new SRng(day).randomInt(0, 100_000));
+    const bossIndex = rng.randomInt(0, legacySortieBosses.length - 1);
+    const boss = legacySortieBosses[bossIndex] as keyof typeof sortieBossNode;
+    const faction = sortieBossToFaction[boss];
+
+    // Before U18.16, the client picks the node itself and there are no assassinations.
+    const isNodeChosenByClient = buildVersion < gameToBuildVersionInt["18.16.0"];
+    const willHaveAssassination =
+        !isNodeChosenByClient &&
+        (boss != "SORTIE_BOSS_NEF" || buildVersion >= gameToBuildVersionInt["18.18.0"]) && // U18.16 would load Lech Kril's mission instead
+        rng.randomInt(0, 2) == 2;
+
+    const regions = getRegionsSync(buildVersion);
+    let options = Object.entries(regions)
+        .filter(
+            ([key, value]) =>
+                value.nodeType == 0 &&
+                value.systemIndex <= 15 && // no Lua & Kuva Fortress
+                sortieFactionToSystemIndexes[faction].includes(value.systemIndex) &&
+                sortieFactionToFactions[faction].includes(value.faction!) &&
+                (isNodeChosenByClient || key in sortieTilesets)
+        )
+        .map(([node, value]) => ({
+            node,
+            systemIndex: value.systemIndex,
+            missionIndex: legacySortieMissionIndexes[value.missionType as TMissionType]
+        }))
+        // Hijack may not be chosen for infested enemies (https://onlyg.it/OpenWF/SpaceNinjaServer/issues/2907)
+        .filter(x => x.missionIndex !== undefined && (faction != "FC_INFESTATION" || x.missionIndex != 8));
+
+    const modifierCount =
+        buildVersion < gameToBuildVersionInt["18.0.6"] ? 8 : buildVersion < gameToBuildVersionInt["18.5.0"] ? 7 : 6;
+    const variants: ILegacySortie["Variants"] = [];
+    for (let i = 0; i != 3; ++i) {
+        let { node, systemIndex, missionIndex } = rng.randomElement(options)!;
+        if (i == 2 && willHaveAssassination) {
+            missionIndex = LEGACY_SORTIE_ASSASSINATION;
+            // The infested bosses have no node of their own, so they show up at a regular one.
+            if (faction != "FC_INFESTATION") {
+                node = sortieBossNode[boss];
+                systemIndex = regions[node].systemIndex;
+            }
+        }
+        variants.push({
+            bossIndex,
+            regionIndex: systemIndex + 1,
+            missionIndex: missionIndex!,
+            modifierIndex: rng.randomInt(0, modifierCount - 1),
+            ...(isNodeChosenByClient ? {} : { node })
+        });
+        options = options.filter(x => x.systemIndex != systemIndex && x.missionIndex != missionIndex);
+    }
+
+    const dayStart = getSortieTime(day);
+    return {
+        _id: toOid2(((dayStart / 1000) & 0xffffffff).toString(16).padStart(8, "0") + "d4d932c97c0a3acd", buildVersion),
+        Activation: toMongoDate2(dayStart, buildVersion),
+        Expiry: toMongoDate2(getSortieTime(day + 1), buildVersion),
+        Reward: getSortieRewardsManifest(buildVersion),
+        ExtraDrops: [],
+        Seed: rng.randomInt(0, 100_000),
+        Variants: variants
     };
 };
 
@@ -1512,13 +1619,10 @@ export const getBaroTimes = (
 };
 
 export const getBaroNode = (baroIndex: number, buildVersion: number = BV_LATEST): string => {
-    const baroRelayOverride = config.worldState?.baroRelayOverride;
-    const baroNode = baroRelayNodes[baroRelayOverride ? baroRelayOverride - 1 : baroIndex % baroRelayNodes.length];
-    if (baroNode == "MercuryHUB" && buildVersion < gameToBuildVersionInt["18.18.0"]) {
-        // This Pre-Star Chart 3.0 client won't know Larunda Relay, so move Baro elsewhere.
-        return "EarthHUB";
-    }
-    return baroNode;
+    // Strata Relay was destroyed in U15.8 and only rebuilt in U23.6.
+    const nodes = baroRelayNodes.filter(node => node != "EarthHUB" || buildVersion > gameToBuildVersionInt["23.2.0"]);
+    const override = baroRelayNodes[(config.worldState?.baroRelayOverride ?? 0) - 1];
+    return nodes.includes(override) ? override : nodes[baroIndex % nodes.length];
 };
 
 const fullyStockBaro = (vt: IVoidTrader, buildVersion: number): void => {
@@ -1646,127 +1750,12 @@ const getAllVarziaManifests = (buildVersion: number): IPrimeVaultTraderOffer[] =
     ];
 };
 
-// Only kept so progress in legacy invasions still pays out
-const createLegacyInvasion = (day: number, idx: number, buildVersion: number): IInvasion => {
-    const id = day * 3 + idx;
-    const defender = (["FC_GRINEER", "FC_CORPUS", day % 2 ? "FC_GRINEER" : "FC_CORPUS"] as const)[idx];
-    const node = sequentiallyUniqueRandomElement(invasionNodes[defender], id, 5, 690175)!; // Can't repeat the other 2 on this day nor the last 3
-    const rng = new SRng(new SRng(id).randomInt(0, 1_000_000));
-    // Some nodes (Venus, Mars and the boss nodes) are only invaded by the Infested.
-    const isInfestationOutbreak = rng.randomInt(0, 1) == 0 || infestationOnlyInvasionNodes[defender].includes(node);
-    const attacker = isInfestationOutbreak ? "FC_INFESTATION" : defender == "FC_GRINEER" ? "FC_CORPUS" : "FC_GRINEER";
-    const startMs = EPOCH + day * 86400_000;
-    const oid =
-        ((startMs / 1000) & 0xffffffff).toString(16).padStart(8, "0") +
-        "fd148cb8" +
-        (idx & 0xffffffff).toString(16).padStart(8, "0");
-    const progress = (Date.now() - startMs) / 86400_000;
-    const countMultiplier = isInfestationOutbreak || rng.randomInt(0, 1) ? -1 : 1; // if defender is winning, count is negative
-    const fiftyPercent = rng.randomInt(1000, 29000); // introduce some 'yitter' for the percentages
-    const rewardFloat = rng.randomFloat();
-    // Chances are from https://wiki.warframe.com/w/Invasion#Chances: ~2% for the rare blueprints, ~76% for the resource, the rest for weapon parts.
-    const rewardTier = rewardFloat < 0.0201 ? "RARE" : rewardFloat < 0.7788 ? "COMMON" : "UNCOMMON";
-    const attackerReward: IMissionReward = {};
-    const defenderReward: IMissionReward = {};
-    if (isInfestationOutbreak) {
-        defenderReward.countedItems = [
-            rng.randomElement(invasionRewards[rng.randomInt(0, 1) ? "FC_INFESTATION" : defender][rewardTier])!
-        ];
-    } else {
-        attackerReward.countedItems = [rng.randomElement(invasionRewards[attacker][rewardTier])!];
-        defenderReward.countedItems = [rng.randomElement(invasionRewards[defender][rewardTier])!];
-    }
-    return {
-        _id: toOid2(oid, buildVersion),
-        Faction: attacker,
-        DefenderFaction: defender,
-        Node: node,
-        Count: Math.round(
-            (progress < 0.5 ? progress * 2 * fiftyPercent : fiftyPercent + (30_000 - fiftyPercent) * (progress - 0.5)) *
-                countMultiplier
-        ),
-        Goal: 30000, // Value seems to range from 30000 to 98000 in intervals of 1000. Higher values are increasingly rare. I don't think this is relevant for the frontend besides dividing count by it.
-        LocTag: isInfestationOutbreak
-            ? ExportRegions[node].missionType == "MT_ASSASSINATION"
-                ? "/Lotus/Language/Menu/InfestedInvasionBoss"
-                : "/Lotus/Language/Menu/InfestedInvasionGeneric"
-            : attacker == "FC_CORPUS"
-              ? "/Lotus/Language/Menu/CorpusInvasionGeneric"
-              : "/Lotus/Language/Menu/GrineerInvasionGeneric",
-        Completed: startMs + 86400_000 < Date.now(), // Sorta unfaithful. Invasions on live are (at least in part) in fluenced by people completing them. And otherwise also probably not hardcoded to last 24 hours.
-        ChainID: { $oid: oid },
-        AttackerReward: attackerReward,
-        AttackerMissionInfo: {
-            seed: rng.randomInt(0, 1_000_000),
-            faction: defender
-        },
-        DefenderReward: defenderReward,
-        DefenderMissionInfo: {
-            seed: rng.randomInt(0, 1_000_000),
-            faction: attacker
-        },
-        Activation: toMongoDate2(startMs, buildVersion)
-    };
-};
-
-const allInvasionNodes = [...invasionNodes.FC_GRINEER, ...invasionNodes.FC_CORPUS];
-
-const isInfestationOnlyInvasionNode = (node: string): boolean =>
-    infestationOnlyInvasionNodes.FC_GRINEER.includes(node) || infestationOnlyInvasionNodes.FC_CORPUS.includes(node);
-
-const getAdjacentInvasionNodes = (node: string): string[] => {
-    const region = ExportRegions[node];
-    return Object.entries(ExportRegions)
-        .filter(
-            ([key, value]) =>
-                key != node &&
-                value.systemName == region.systemName &&
-                (region.nextNodes.includes(key) || value.nextNodes.includes(node))
-        )
-        .map(([key]) => key);
-};
-
-const maxInvasionOccupationMs = 24 * unixTimesInMs.hour;
-
-const invasionToClient = (invasion: IInvasionDatabase, buildVersion: number): IInvasion => {
-    const isInfestationOutbreak = invasion.Faction == "FC_INFESTATION";
-    // Client shows outbreak progress as 100% + Count/Goal, so Count must not be positive.
-    const count = Math.max(
-        Math.min(Math.trunc(invasion.Count), isInfestationOutbreak ? 0 : invasion.Goal),
-        -invasion.Goal
-    );
-    return {
-        _id: toOid2(invasion._id, buildVersion),
-        Faction: invasion.Faction,
-        DefenderFaction: invasion.DefenderFaction,
-        Node: invasion.Node,
-        Count: count,
-        Goal: invasion.Goal,
-        LocTag: isInfestationOutbreak
-            ? ExportRegions[invasion.Node].missionType == "MT_ASSASSINATION"
-                ? "/Lotus/Language/Menu/InfestedInvasionBoss"
-                : "/Lotus/Language/Menu/InfestedInvasionGeneric"
-            : invasion.Faction == "FC_CORPUS"
-              ? "/Lotus/Language/Menu/CorpusInvasionGeneric"
-              : "/Lotus/Language/Menu/GrineerInvasionGeneric",
-        Completed: !!invasion.CompletedAt,
-        ChainID: toOid2(invasion.ChainID ?? invasion._id, buildVersion),
-        AttackerReward: invasion.AttackerReward.length ? { countedItems: invasion.AttackerReward } : {},
-        AttackerMissionInfo: {
-            seed: invasion.AttackerSeed,
-            faction: invasion.DefenderFaction
-        },
-        DefenderReward: invasion.DefenderReward.length ? { countedItems: invasion.DefenderReward } : {},
-        DefenderMissionInfo: {
-            seed: invasion.DefenderSeed,
-            faction: invasion.Faction
-        },
-        Activation: toMongoDate2(invasion.Activation.getTime(), buildVersion)
-    };
-};
-
 // Winning attackers occupy the node with the enemy specs of one of their own nodes with the same mission type, e.g. Corpus on SolNode31 used SolNode126's.
-const createInvasionOccupation = (invasion: IInvasionDatabase, buildVersion: number): INodeOverride | undefined => {
+const createInvasionOccupation = (
+    invasion: IInvasionDatabase,
+    regions: Record<string, IRegion>,
+    buildVersion: number
+): INodeOverride | undefined => {
     if (!invasion.CompletedAt || invasion.Count <= 0 || invasion.Faction == "FC_INFESTATION") {
         return undefined;
     }
@@ -1777,8 +1766,8 @@ const createInvasionOccupation = (invasion: IInvasionDatabase, buildVersion: num
     if (expiry <= Date.now()) {
         return undefined;
     }
-    const missionType = ExportRegions[invasion.Node].missionType;
-    const candidates = Object.entries(ExportRegions).filter(
+    const missionType = regions[invasion.Node].missionType;
+    const candidates = Object.entries(regions).filter(
         ([key, region]) =>
             key.startsWith("SolNode") &&
             region.faction == invasion.Faction &&
@@ -1798,77 +1787,6 @@ const createInvasionOccupation = (invasion: IInvasionDatabase, buildVersion: num
         ExtraEnemySpec: specSource.extraEnemySpec,
         Expiry: toMongoDate2(expiry, buildVersion)
     };
-};
-
-const getInvasionCompletion = (invasion: IInvasionDatabase): IInvasionCompletion => ({
-    Faction: invasion.Faction,
-    DefenderFaction: invasion.DefenderFaction,
-    AttackerReward: invasion.AttackerReward,
-    DefenderReward: invasion.DefenderReward
-});
-
-const completeInvasions = async (): Promise<void> => {
-    for (const invasion of await Invasion.find({
-        CompletedAt: { $exists: false },
-        $expr: { $gte: [{ $abs: "$Count" }, "$Goal"] }
-    })) {
-        await Invasion.updateOne({ _id: invasion._id }, { $set: { CompletedAt: new Date() } });
-        await Inventory.updateMany(
-            { "QualifyingInvasions.invasionId": invasion._id },
-            { $set: { "QualifyingInvasions.$.Completion": getInvasionCompletion(invasion) } }
-        );
-    }
-};
-
-const startInvasion = async (node: string, attacker: string, chainId?: Types.ObjectId): Promise<void> => {
-    const defender = ExportRegions[node].faction as "FC_GRINEER" | "FC_CORPUS";
-    const rewardFloat = Math.random();
-    let attackerReward: ITypeCount | undefined;
-    let defenderReward: ITypeCount;
-    let isRare = false;
-    if (attacker == "FC_INFESTATION") {
-        // ~55% defender resource, ~18% Mutagen Mass, ~9% 2x Mutagen Mass, ~18% nav coordinate
-        defenderReward = getRandomElement(
-            rewardFloat < 0.547
-                ? invasionRewards[defender].COMMON
-                : invasionRewards.FC_INFESTATION[
-                      rewardFloat < 0.729 ? "COMMON" : rewardFloat < 0.823 ? "UNCOMMON" : "RARE"
-                  ]
-        )!;
-    } else {
-        // ~6% rare blueprint, ~51% resource, ~43% weapon part
-        isRare = rewardFloat < 0.061;
-        const rewardTier = isRare ? "RARE" : rewardFloat < 0.575 ? "COMMON" : "UNCOMMON";
-        attackerReward = getRandomElement(invasionRewards[attacker as "FC_GRINEER" | "FC_CORPUS"][rewardTier])!;
-        defenderReward = getRandomElement(invasionRewards[defender][rewardTier])!;
-    }
-    const goalScale =
-        ExportRegions[node].missionType == "MT_ASSASSINATION"
-            ? 1
-            : ((30 + getRandomInt(0, 20)) / 30) * (isRare ? 2 : 1); // 30000 on boss nodes, otherwise 30000-50000, doubled for rare rewards
-    const now = new Date();
-    const _id = new Types.ObjectId();
-    const spreadHours = config.worldState?.invasionSpreadHours ?? worldStateNumberOptions.invasionSpreadHours.default;
-    await Invasion.insertOne({
-        _id,
-        Node: node,
-        Faction: attacker,
-        DefenderFaction: defender,
-        Count: 0,
-        Goal: Math.round((config.worldState?.invasionGoal ?? worldStateNumberOptions.invasionGoal.default) * goalScale),
-        AttackerReward: attackerReward ? [attackerReward] : [],
-        DefenderReward: [defenderReward],
-        AttackerSeed: getRandomInt(0, 1_000_000),
-        DefenderSeed: getRandomInt(0, 1_000_000),
-        SimulatedSide: attacker == "FC_INFESTATION" || getRandomInt(0, 1) ? -1 : 1, // Nobody fights for the Infested
-        LastSimulated: now,
-        Activation: now,
-        ChainID: chainId ?? _id,
-        SpreadAt:
-            attacker == "FC_INFESTATION" && spreadHours
-                ? new Date(now.getTime() + spreadHours * (0.5 + Math.random()) * unixTimesInMs.hour) // 1-3 hours on live
-                : undefined
-    });
 };
 
 const updateConstructionProjects = async (now: number): Promise<void> => {
@@ -2120,186 +2038,6 @@ export const populateConstructionEvents = async (worldState: IWorldState): Promi
             });
         }
     }
-};
-
-const updateInvasions = async (): Promise<void> => {
-    const simulatedHours =
-        config.worldState?.invasionSimulatedHours ?? worldStateNumberOptions.invasionSimulatedHours.default;
-    const restHours = config.worldState?.invasionRestHoursOverride;
-    const now = Date.now();
-
-    await updateConstructionProjects(now);
-
-    for (const invasion of await Invasion.find({ CompletedAt: { $exists: false } })) {
-        // Simulate the rest of the playerbase. On live, Grineer/Corpus invasions take ~36 hours, outbreaks ~10 hours and Phorid ~27 hours.
-        const simulatedMs =
-            simulatedHours *
-            unixTimesInMs.hour *
-            (invasion.Faction != "FC_INFESTATION"
-                ? 1
-                : ExportRegions[invasion.Node].missionType == "MT_ASSASSINATION"
-                  ? 0.75
-                  : 0.28);
-        const elapsed = now - invasion.LastSimulated.getTime();
-        const missions = simulatedMs ? (invasion.Goal * elapsed) / simulatedMs : 0;
-        await Invasion.updateOne(
-            { _id: invasion._id },
-            { $inc: { Count: invasion.SimulatedSide * missions }, $set: { LastSimulated: new Date(now) } }
-        );
-    }
-    await completeInvasions();
-
-    const recent = await Invasion.find({
-        $or: [{ CompletedAt: { $exists: false } }, { CompletedAt: { $gt: new Date(now - 4 * unixTimesInMs.day) } }]
-    });
-    const active = recent.filter(x => !x.CompletedAt);
-    const busyNodes = new Set(
-        recent.filter(x => !x.CompletedAt || x.CompletedAt.getTime() + maxInvasionOccupationMs > now).map(x => x.Node)
-    );
-    // Only one front per planet
-    const invadedPlanets = new Set(active.map(x => ExportRegions[x.Node].systemName));
-
-    for (const invasion of recent) {
-        if (invasion.CompletedAt && !invasion.FollowedUp) {
-            // Grineer/Corpus attackers that won move on to an adjacent node.
-            if (invasion.Count > 0 && invasion.Faction != "FC_INFESTATION") {
-                const node = getRandomElement(
-                    getAdjacentInvasionNodes(invasion.Node).filter(
-                        x =>
-                            allInvasionNodes.includes(x) &&
-                            ExportRegions[x].faction == invasion.DefenderFaction &&
-                            !isInfestationOnlyInvasionNode(x) &&
-                            !busyNodes.has(x)
-                    )
-                );
-                if (node) {
-                    await startInvasion(node, invasion.Faction, invasion.ChainID ?? invasion._id);
-                    busyNodes.add(node);
-                    invadedPlanets.add(ExportRegions[node].systemName);
-                }
-            }
-            if (invasion.Faction != "FC_INFESTATION") {
-                await ConstructionProject.updateOne(
-                    { Faction: invasion.Count > 0 ? invasion.Faction : invasion.DefenderFaction },
-                    {
-                        $inc: {
-                            Pct:
-                                config.worldState?.constructionPctPerWin ??
-                                worldStateNumberOptions.constructionPctPerWin.default
-                        }
-                    }
-                );
-            }
-            await Invasion.updateOne({ _id: invasion._id }, { $set: { FollowedUp: true } });
-        }
-    }
-
-    // Outbreaks spread to all adjacent nodes
-    for (const invasion of active) {
-        if (invasion.SpreadAt && invasion.SpreadAt.getTime() <= now) {
-            const chainId = invasion.ChainID ?? invasion._id;
-            const chainNodes = (await Invasion.find({ ChainID: chainId }, "Node")).map(x => x.Node);
-            for (const node of getAdjacentInvasionNodes(invasion.Node)) {
-                if (allInvasionNodes.includes(node) && !chainNodes.includes(node) && !busyNodes.has(node)) {
-                    await startInvasion(node, "FC_INFESTATION", chainId);
-                    busyNodes.add(node);
-                }
-            }
-            await Invasion.updateOne({ _id: invasion._id }, { $unset: { SpreadAt: 1 } });
-        }
-    }
-
-    // Each chain is a front, which rests for a while after it ended.
-    const fronts = await Invasion.find(
-        {
-            $or: [{ CompletedAt: { $exists: false } }, { CompletedAt: { $gt: new Date(now - unixTimesInMs.day) } }]
-        },
-        "Faction ChainID CompletedAt"
-    );
-    for (const [attacker, count] of [
-        ["FC_GRINEER", config.worldState?.invasionGrineerCount ?? worldStateNumberOptions.invasionGrineerCount.default],
-        ["FC_CORPUS", config.worldState?.invasionCorpusCount ?? worldStateNumberOptions.invasionCorpusCount.default],
-        [
-            "FC_INFESTATION",
-            config.worldState?.invasionOutbreakCount ?? worldStateNumberOptions.invasionOutbreakCount.default
-        ]
-    ] as const) {
-        const chainToLast = new Map<string, IInvasionDatabase>();
-        for (const invasion of fronts) {
-            if (invasion.Faction == attacker) {
-                const chainId = (invasion.ChainID ?? invasion._id).toString();
-                const last = chainToLast.get(chainId);
-                if (!last || (last.CompletedAt && (!invasion.CompletedAt || invasion.CompletedAt > last.CompletedAt))) {
-                    chainToLast.set(chainId, invasion);
-                }
-            }
-        }
-        let numFronts = 0;
-        for (const last of chainToLast.values()) {
-            if (!last.CompletedAt) {
-                ++numFronts;
-                continue;
-            }
-            const rng = new SRng(parseInt(last._id.toString().substring(16), 16));
-            const restMs =
-                typeof restHours == "number"
-                    ? restHours * unixTimesInMs.hour
-                    : (attacker == "FC_INFESTATION" ? rng.randomInt(60, 120) : rng.randomInt(6 * 60, 18 * 60)) *
-                      unixTimesInMs.minute;
-            if (last.CompletedAt.getTime() + restMs > now) {
-                ++numFronts;
-            }
-        }
-        for (; numFronts < count; ++numFronts) {
-            const node = getRandomElement(
-                attacker == "FC_INFESTATION"
-                    ? allInvasionNodes.filter(
-                          x =>
-                              !busyNodes.has(x) &&
-                              !invadedPlanets.has(ExportRegions[x].systemName) &&
-                              ExportRegions[x].missionType != "MT_ASSASSINATION" // Phorid only appears when an outbreak spreads to it
-                      )
-                    : invasionNodes[attacker == "FC_GRINEER" ? "FC_CORPUS" : "FC_GRINEER"].filter(
-                          x =>
-                              !busyNodes.has(x) &&
-                              !invadedPlanets.has(ExportRegions[x].systemName) &&
-                              !isInfestationOnlyInvasionNode(x)
-                      )
-            );
-            if (!node) {
-                break;
-            }
-            await startInvasion(node, attacker);
-            busyNodes.add(node);
-            invadedPlanets.add(ExportRegions[node].systemName);
-        }
-    }
-};
-
-export const addInvasionProgress = async (oid: string, delta: number): Promise<IInvasionCompletion | undefined> => {
-    if (isValidObjectId(oid) && delta) {
-        await Invasion.updateOne({ _id: oid, CompletedAt: { $exists: false } }, { $inc: { Count: Math.sign(delta) } });
-        await completeInvasions();
-        const invasion = await Invasion.findById(oid);
-        if (invasion?.CompletedAt) {
-            return getInvasionCompletion(invasion);
-        }
-    }
-    return undefined;
-};
-
-export const getInvasionByOid = async (oid: string): Promise<IInvasion | undefined> => {
-    const arr = oid.split("fd148cb8");
-    if (arr.length == 2 && arr[0].length == 8 && arr[1].length == 8) {
-        return createLegacyInvasion(idToDay(oid), parseInt(arr[1], 16), BV_LATEST);
-    }
-    if (isValidObjectId(oid)) {
-        const invasion = await Invasion.findById(oid);
-        if (invasion) {
-            return invasionToClient(invasion, BV_LATEST);
-        }
-    }
-    return undefined;
 };
 
 export const getWorldStateTime = (): {
@@ -3202,31 +2940,31 @@ export const getWorldState = (
 
     if (config.worldState?.anniversary != undefined) {
         // Incompatible with: Wolf Hunt, Galleon Of Ghouls, Hallowed Flame, Hallowed Nightmares, Dog Days, Proxy Rebellion, Long Shadow, Orphix Venom
-        anniversaryGoalsByWeek[config.worldState.anniversary].forEach((goal, i) => {
-            worldState.Goals.push({
-                _id: {
-                    $oid:
-                        "67c6d8e725b23feb" +
-                        config.worldState?.anniversary!.toString(16).padStart(4, "0") +
-                        i.toString(16).padStart(4, "0")
-                },
-                Activation: toMongoDate2(1745593200000, buildVersion),
-                Expiry: toMongoDate2(2000000000000, buildVersion),
-                Count: 0,
-                Goal: 1,
-                Success: 0,
-                Personal: true,
-                ClampNodeScores: true,
-                Node: goal.Node,
-                MissionKeyName: goal.MissionKeyName,
-                Desc: goal.Tag!.endsWith("CMB")
-                    ? "/Lotus/Language/Events/Anniversary2024ChallengeMode"
-                    : "/Lotus/Language/G1Quests/Anniversary2017MissionTitle",
-                Icon: "/Lotus/Interface/Icons/Player/GlyphLotus12Anniversary.png",
-                Tag: goal.Tag!,
-                Reward: goal.Reward
+        const week = config.worldState.anniversary;
+        const { minBuildVersion, oidPrefix, icon, weeks } =
+            anniversaryEvents[config.worldState.anniversaryYear ?? anniversaryDefaultYear];
+        if (buildVersion >= minBuildVersion) {
+            weeks[week].forEach((goal, i) => {
+                worldState.Goals.push({
+                    _id: { $oid: oidPrefix + week.toString(16).padStart(4, "0") + i.toString(16).padStart(4, "0") },
+                    Activation: toMongoDate2(1745593200000, buildVersion),
+                    Expiry: toMongoDate2(2000000000000, buildVersion),
+                    Count: 0,
+                    Goal: 1,
+                    Success: 0,
+                    Personal: true,
+                    ClampNodeScores: true,
+                    Node: goal.Node,
+                    MissionKeyName: goal.MissionKeyName,
+                    Desc: goal.Tag.includes("TacAlertCM")
+                        ? "/Lotus/Language/Events/Anniversary2024ChallengeMode"
+                        : "/Lotus/Language/G1Quests/Anniversary2017MissionTitle",
+                    Icon: icon,
+                    Tag: goal.Tag,
+                    Reward: goal.Reward
+                });
             });
-        });
+        }
     }
 
     if (config.worldState?.wolfHunt != undefined && buildVersion >= gameToBuildVersionInt["25.0.0"]) {
@@ -3576,6 +3314,76 @@ export const getWorldState = (
         });
     }
 
+    if (
+        config.worldState?.hostileMergers &&
+        buildVersion >= gameToBuildVersionInt["25.0.0"] &&
+        buildVersion < gameToBuildVersionInt["26.0.0"]
+    ) {
+        worldState.Goals.push(
+            {
+                _id: toOid2("5ce5c36ba5bed93230499347", buildVersion),
+                Activation: toMongoDate2(1558566000000, buildVersion),
+                Expiry: toMongoDate2(2000000000000, buildVersion),
+                Count: 0,
+                Goal: 3,
+                InterimGoals: [1, 2],
+                Success: 0,
+                Personal: true,
+                ClampNodeScores: true,
+                Node: "EventNode30",
+                ConcurrentNodeReqs: [1, 2],
+                ConcurrentNodes: ["EventNode31", "EventNode32"],
+                ConcurrentMissionKeyNames: [
+                    "/Lotus/Types/Keys/DisruptionEventKeyB",
+                    "/Lotus/Types/Keys/DisruptionEventKeyC"
+                ],
+                MissionKeyName: "/Lotus/Types/Keys/DisruptionEventKeyA",
+                Faction: "FC_CORPUS",
+                Desc: "/Lotus/Language/Events/AmalgamEventName",
+                ToolTip: "/Lotus/Language/Events/AmalgamEventToolTip",
+                Icon: "/Lotus/Interface/Icons/Events/Amalgam/AmalgamEventIcon.png",
+                Tag: "AmalgamEvent",
+                InterimRewards: [
+                    { items: ["/Lotus/StoreItems/Upgrades/Skins/Clan/AmalgamEventBadgeItem"] },
+                    { items: ["/Lotus/StoreItems/Upgrades/Skins/Sigils/EventSigilAmalgam"] }
+                ],
+                Reward: { items: ["/Lotus/StoreItems/Types/Items/MiscItems/FormaAura"] }
+            },
+            {
+                _id: toOid2("5ce5c377a5bed93230499349", buildVersion),
+                Activation: toMongoDate2(1558566000000, buildVersion),
+                Expiry: toMongoDate2(2000000000000, buildVersion),
+                Count: 0,
+                Goal: 4000,
+                InterimGoals: [1000],
+                Success: 0,
+                Personal: true,
+                Best: true,
+                ClampNodeScores: true,
+                Node: "EventNode33",
+                MissionKeyName: "/Lotus/Types/Keys/DisruptionEventKeyD",
+                Faction: "FC_CORPUS",
+                Desc: "/Lotus/Language/Events/AmalgamEventScoreAttackName",
+                ToolTip: "/Lotus/Language/Events/AmalgamEventScoreAttackToolTip",
+                Icon: "/Lotus/Interface/Icons/Events/Amalgam/AmalgamEventIcon.png",
+                Tag: "AmalgamEventScoredMission",
+                PrereqGoalTags: ["AmalgamEvent"],
+                InterimRewards: [
+                    {
+                        items: [
+                            "/Lotus/StoreItems/Weapons/Corpus/Pistols/CorpusModularPistol/Vandal/CrpLaserPistolVandal"
+                        ]
+                    }
+                ],
+                Reward: {
+                    items: ["/Lotus/StoreItems/Weapons/Corpus/LongGuns/CrpFreezeRay/Vandal/CrpFreezeRayVandalRifle"]
+                },
+                ScoreVar: "AmalgamEventScore",
+                ScoreMaxTag: "AmalgamEventScoreMax"
+            }
+        );
+    }
+
     if (config.worldState?.longShadow && buildVersion >= gameToBuildVersionInt["18.22.1"]) {
         worldState.Goals.push({
             _id: toOid2("5bc9e8f7272d5d184c8398c9", buildVersion),
@@ -3759,6 +3567,57 @@ export const getWorldState = (
             NextAltActivation: { $date: { $numberLong: "2000000000000" } },
             NextAltExpiry: { $date: { $numberLong: "2000000000000" } },
             PauseAutoScheduling: true
+        });
+    }
+
+    // Personal goal progress: 0 = tasks (EarthHUB locked, EarthHUBRebuild open), 1 = Sargas Ruk assault on the relay, 2 = completed.
+    // Since U29.10, client's world state window crashes on relay reconstruction events
+    if (
+        config.worldState?.pyrusProject &&
+        buildVersion >= gameToBuildVersionInt["23.6.0"] &&
+        buildVersion < gameToBuildVersionInt["29.10.0"]
+    ) {
+        const activation = toMongoDate2(1535646600000, buildVersion);
+        // Since U25.7 client expects RelayReconstructionTwo & RRTwo* instead of RelayReconstructionFire & RRFire*.
+        const isTwo = buildVersion >= gameToBuildVersionInt["25.7.0"];
+        const tag = isTwo ? "RelayReconstructionTwo" : "RelayReconstructionFire";
+        const challengePrefix = "/Lotus/Types/Challenges/StarChart/RelayReconstruction/" + (isTwo ? "RRTwo" : "RRFire");
+        worldState.Goals.push({
+            _id: toOid2("5b8817abbd4f253264d6aa89", buildVersion),
+            Activation: activation,
+            Expiry: toMongoDate2(2000000000000, buildVersion),
+            Count: 0,
+            Goal: 2,
+            Success: 0,
+            Personal: true,
+            Faction: "FC_GRINEER",
+            Desc: "/Lotus/Language/RelayReconstruction/RelayTitle",
+            ToolTip: "/Lotus/Language/RelayReconstruction/RelayReconstructionToolTip",
+            Tag: tag,
+            RelayReconstruction: true,
+            Regions: [2, 0, 9, 5],
+            MissionKeyName: "/Lotus/Types/Keys/RelayReconstructionKeys/EmberRelayKey",
+            Node: "EarthHUB",
+            HideWhenComplete: true,
+            Reward: {
+                items: ["/Lotus/StoreItems/Upgrades/Skins/Liset/LisetSkinRelayEvent"]
+            }
+        });
+        worldState.ConstructionProjects.push({
+            Tag: tag,
+            Node: "EarthHUB",
+            Activation: activation,
+            Tasks: [
+                challengePrefix + "KillDeathSquad",
+                challengePrefix + "ResourceContribution",
+                challengePrefix + "ScanEnemies",
+                challengePrefix + "StructureContribution"
+            ],
+            ToolTips: [
+                "/Lotus/Language/RelayReconstruction/RelayReconstructionToolTip",
+                "/Lotus/Language/RelayReconstruction/FireRelayFightToolTip"
+            ],
+            HunterBoostTask: challengePrefix + "KillDeathSquad"
         });
     }
 
@@ -4018,7 +3877,7 @@ export const getWorldState = (
             AffiliationTag: nightwaveSyndicateTag,
             Season: nightwaveSeason,
             Phase: nightwaveEpisode - 1,
-            Params: "",
+            Params: getNightwaveParams(nightwaveSeason),
             ActiveChallenges: []
         };
         const pools = getSeasonChallengePools(nightwaveSyndicateTag, buildVersion);
@@ -4065,13 +3924,19 @@ export const getWorldState = (
                 Activation: toMongoDate2(1563030000000, buildVersion)
             });
         }
-        if (buildVersion >= gameToBuildVersionInt["21.0.0"]) {
+        if (buildVersion > gameToBuildVersionInt["23.2.0"]) {
             worldState.NodeOverrides.push({
                 _id: toOid2("5b8817c2bd4f253264d6aa91", buildVersion),
                 Node: "EarthHUB",
                 Hide: false,
                 LevelOverride: "/Lotus/Levels/Proc/Hub/RelayStationHubTwoB",
                 Activation: toMongoDate2(1535646600000, buildVersion)
+            });
+        } else {
+            worldState.NodeOverrides.push({
+                _id: toOid2("5b8817c2bd4f253264d6aa91", buildVersion),
+                Node: "EarthHUB",
+                Hide: true
             });
         }
     }
@@ -4117,6 +3982,19 @@ export const getWorldState = (
                 Activation: toMongoDate2(bountyCycleStart, buildVersion),
                 Expiry: toMongoDate2(bountyCycleEnd, buildVersion),
                 Tag: "HexSyndicate",
+                Seed: bountyCycle,
+                Nodes: []
+            });
+        }
+        if (buildVersion > gameToBuildVersionInt["44.1.4.1"]) {
+            worldState.SyndicateMissions.push({
+                _id: toOid2(
+                    ((bountyCycleStart / 1000) & 0xffffffff).toString(16).padStart(8, "0") + "0000000000000019",
+                    buildVersion
+                ),
+                Activation: toMongoDate2(bountyCycleStart, buildVersion),
+                Expiry: toMongoDate2(bountyCycleEnd, buildVersion),
+                Tag: "TauFornaxSyndicate",
                 Seed: bountyCycle,
                 Nodes: []
             });
@@ -4223,6 +4101,7 @@ export const getWorldState = (
         worldState.Goals.push({
             _id: toOid2("53a35a043f9a5b16e0308ea7", buildVersion),
             Activation: toMongoDate2(1753204900185, buildVersion),
+            Community: true,
             Count: 0,
             Desc: "/Lotus/Language/G1Quests/InfestedCorpusHiveEventName",
             Expiry: toMongoDate2(2000000000000, buildVersion),
@@ -4232,9 +4111,10 @@ export const getWorldState = (
             Node: "EventNode10",
             Success: 0,
             ToolTip: "/Lotus/Language/G1Quests/InfestedCorpusHiveEventToolTip",
+            Icon: "/Lotus/Materials/Emblems/HiveSabotageEvent_e.png",
             Personal: true,
-            Best: !config.unfaithfulBugFixes?.giveBreedingGroundsRewardsAtSum,
-            Tag: legacyTag("HiveEvent"), // Madeup tag
+            Best: true,
+            Tag: "HiveEvent", // Madeup tag
             InterimRewards: [
                 { items: ["/Lotus/StoreItems/Upgrades/Skins/Clan/HiveSabotageEventBadgeItem"] },
                 {
@@ -4247,6 +4127,7 @@ export const getWorldState = (
                 }
             ],
             Reward: { items: ["/Lotus/StoreItems/Weapons/ClanTech/Energy/VandalElectroProd"] },
+            ScoreVar: "HiveEventScore",
             ScoreSumTag: "HiveEventScoreSum",
             ScoreMaxTag: "HiveEvent"
         });
@@ -4257,7 +4138,10 @@ export const getWorldState = (
             _id: toOid2("5b23106f283a555109666672", buildVersion),
             Activation: toMongoDate2(1740164400000, buildVersion),
             ExpiryDate: toMongoDate2(2000000000000, buildVersion),
-            UpgradeType: "GAMEPLAY_MONEY_REWARD_AMOUNT",
+            UpgradeType:
+                buildVersion < gameToBuildVersionInt["15.14.1"]
+                    ? "GAMEPLAY_MONEY_PICKUP_AMOUNT"
+                    : "GAMEPLAY_MONEY_REWARD_AMOUNT",
             OperationType: "MULTIPLY",
             Value: config.worldState.creditBoostMultiplier,
             LocalizeTag: "",
@@ -4408,8 +4292,9 @@ export const getWorldState = (
     if (buildVersion >= gameToBuildVersionInt["15.0.0"]) {
         const rollover = getSortieTime(day);
 
-        // Omit sorties for pre-Star Chart 3.0 clients to avoid breaking them.
-        if (buildVersion >= gameToBuildVersionInt["18.18.0"]) {
+        if (buildVersion >= gameToBuildVersionInt["18.0.2"] && buildVersion < gameToBuildVersionInt["19.13.0"]) {
+            worldState.Sorties.push(getLegacySortie(timeMs < rollover ? day - 1 : day, buildVersion));
+        } else if (buildVersion >= gameToBuildVersionInt["19.13.0"]) {
             if (timeMs < rollover) {
                 worldState.Sorties.push(getSortie(day - 1, buildVersion));
                 if (
@@ -4639,6 +4524,15 @@ export const getWorldState = (
     }
     worldState.Tmp = JSON.stringify(tmp);
 
+    // Breeding Grounds scales its difficulty with player's score in the last active goal, whichever that is
+    // client puts community goals last, ordered by activation, so it has to be the most recent one of them
+    const goals: IGoal[] = worldState.Goals;
+    const hiveEvent = goals.find(x => x.Tag == "HiveEvent");
+    if (hiveEvent) {
+        const activations = goals.filter(x => x.Community).map(x => fromMongoDate(x.Activation).getTime());
+        hiveEvent.Activation = toMongoDate2(Math.max(...activations.filter(x => x < timeMs)) + 1000, buildVersion);
+    }
+
     if (convertGoals && buildVersion < gameToBuildVersionInt["20.4.0"]) {
         worldState.Version = 9;
         convertGoalsToV9(worldState.Goals);
@@ -4744,21 +4638,30 @@ const convertGoalsToV9 = (goals: IGoal[]): void => {
 
 export const populateInvasions = async (worldState: IWorldState): Promise<void> => {
     const buildVersion = buildVersionToInt(worldState.BuildLabel);
-    // Sheev parts were added in 19.6.3, so versions prior to that may take too kindly to seeing invasions.
-    if (buildVersion <= gameToBuildVersionInt["19.5.3"]) return;
+    if (buildVersion < gameToBuildVersionInt["11.3.0"]) return; // Before that, invasions were only an event
+    const regions = await getRegions(buildVersion);
     const invasions = await Invasion.find({
         $or: [
             { CompletedAt: { $exists: false } },
-            { CompletedAt: { $gt: new Date(Date.now() - maxInvasionOccupationMs) } } // Completed invasions stay while the winner occupies the node
+            { CompletedAt: { $gt: new Date(Date.now() - unixTimesInMs.day) } } // Completed invasions stay while the winner occupies the node
         ]
     });
     for (const invasion of invasions) {
-        worldState.Invasions.push(invasionToClient(invasion, buildVersion));
-        const occupation = createInvasionOccupation(invasion, buildVersion);
+        // Some nodes belonged to another faction before 18.16.0.
+        if (
+            buildVersion < gameToBuildVersionInt["19.0.0"] &&
+            regions[invasion.Node].faction != invasion.DefenderFaction
+        ) {
+            continue;
+        }
+        worldState.Invasions.push(invasionToClient(invasion, regions, buildVersion));
+        if (buildVersion < gameToBuildVersionInt["19.0.0"]) continue; // Occupations were added in U19
+        const occupation = createInvasionOccupation(invasion, regions, buildVersion);
         if (occupation) {
             worldState.NodeOverrides.push(occupation);
         }
     }
+    if (buildVersion < gameToBuildVersionInt["19.0.0"]) return;
     const projects = await ConstructionProject.find({});
     worldState.ProjectPct = [
         projects.find(x => x.Faction == "FC_GRINEER")?.Pct ?? 0,
@@ -4871,10 +4774,6 @@ export const idToBountyCycle = (id: string): number => {
     return Math.round((parseInt(id.substring(0, 8), 16) - bountyEpoch) / eidolonCycleDuration);
 };
 
-export const idToDay = (id: string): number => {
-    return Math.trunc((parseInt(id.substring(0, 8), 16) * 1000 - EPOCH) / 86400_000);
-};
-
 export const idToWeek = (id: string): number => {
     return Math.trunc((parseInt(id.substring(0, 8), 16) * 1000 - EPOCH) / 604800_000);
 };
@@ -4888,6 +4787,7 @@ export const getLiteSortie = (week: number): ILiteSortie => {
     for (const [key, value] of Object.entries(ExportRegions)) {
         if (
             value.systemIndex === systemIndex &&
+            !key.startsWith("EventNode") && // not an event node
             (value.faction == "FC_GRINEER" || value.faction == "FC_CORPUS") &&
             !isArchwingMission(value) &&
             value.missionType != "MT_ASSASSINATION" &&
@@ -5047,6 +4947,59 @@ export const nightwaveTagToSeason: Record<string, number> = {
     RadioLegionSyndicate: 0 // The Wolf of Saturn Six
 };
 
+const nightwaveSeasonParams: Record<number, Record<string, keyof typeof worldStateNumberOptions> | undefined> = {
+    // The Wolf of Saturn Six
+    0: {
+        wsr: "nightwaveWolfSpawnChance",
+        wsrb: "nightwaveWolfSpawnChanceBonus",
+        wsrbr: "nightwaveWolfSpawnChanceBonusMinLevel",
+        wcc: "nightwaveWolfFugitiveCount",
+        wgsc: "nightwaveFugitiveGroupSize",
+        wgsi: "nightwaveFugitiveSpawnInterval",
+        wgsb: "nightwaveFugitiveMinGap",
+        wgrm: "nightwaveFugitiveRewardMultiplier"
+    },
+    // The Emissary
+    2: {
+        hsr: "nightwaveDevotedSpawnChance",
+        wgsi: "nightwaveZealotSpawnInterval",
+        wgsb: "nightwaveZealotMinGap",
+        wgrm: "nightwaveZealotRewardMultiplier"
+    },
+    // The Glassmaker
+    4: {
+        ctsi: "nightwaveGlassmakerFissureInterval",
+        ctsb: "nightwaveGlassmakerFissureMinGap",
+        ctc: "nightwaveGlassmakerTargets",
+        ctcm: "nightwaveGlassmakerTargetsAtLevel100"
+    }
+};
+
+const getNightwaveParams = (season: number): string => {
+    const options = nightwaveSeasonParams[season];
+    if (!options) {
+        return "";
+    }
+    const params: Record<string, number> = {};
+    for (const [param, option] of Object.entries(options)) {
+        params[param] = config.worldState?.[option] ?? (worldStateNumberOptions[option] as { default: number }).default;
+    }
+    // chances are configured in percent, but the client expects 0-1
+    for (const param of ["wsr", "wsrb", "hsr"]) {
+        if (param in params) {
+            params[param] /= 100;
+        }
+    }
+    // group size is configured including first fugitive, but client expects number of extra ones
+    if ("wgsc" in params) {
+        params.wgsc -= 1;
+    }
+    if (season == 2) {
+        params.infinv = config.worldState?.nightwaveInfestedInvasions ? 1 : 0;
+    }
+    return JSON.stringify(params);
+};
+
 export const nightwaveTagToSeasonName: Record<string, string> = {
     RadioLegionIntermission16Syndicate: "/Lotus/Language/Syndicates/RadioLegionNorasChoiceThirteenSeasonTitle",
     RadioLegionIntermission15Syndicate: "/Lotus/Language/Syndicates/RadioLegionNorasChoiceTwelveSeasonTitle",
@@ -5186,7 +5139,13 @@ const updateDailyDeal = async (): Promise<void> => {
     } while (darvoEnd < Date.now() + 6 * unixTimesInMs.minute && ++darvoIndex);
 };
 
-const alertStandardResources = [
+interface IAlertResource {
+    path: string;
+    qty: number;
+    minBuildVersion?: number;
+}
+
+const alertStandardResources: IAlertResource[] = [
     { path: "/Lotus/Types/Items/MiscItems/AlloyPlate", qty: 1500 },
     { path: "/Lotus/Types/Items/MiscItems/Circuits", qty: 1500 },
     { path: "/Lotus/Types/Items/MiscItems/ControlModule", qty: 1 },
@@ -5200,7 +5159,22 @@ const alertStandardResources = [
     { path: "/Lotus/Types/Items/MiscItems/Plastids", qty: 300 },
     { path: "/Lotus/Types/Items/MiscItems/PolymerBundle", qty: 300 },
     { path: "/Lotus/Types/Items/MiscItems/Rubedo", qty: 450 },
-    { path: "/Lotus/Types/Items/MiscItems/Salvage", qty: 300 }
+    { path: "/Lotus/Types/Items/MiscItems/Salvage", qty: 300 },
+    { path: "/Lotus/Types/Items/MiscItems/ArgonCrystal", qty: 1, minBuildVersion: gameToBuildVersionInt["14.0.0"] },
+    { path: "/Lotus/Types/Items/MiscItems/OxiumAlloy", qty: 300, minBuildVersion: gameToBuildVersionInt["10.8.0"] },
+    { path: "/Lotus/Types/Items/MiscItems/Tellurium", qty: 1, minBuildVersion: gameToBuildVersionInt["15.5.0"] }
+];
+
+const alertSpecialResources: IAlertResource[] = [
+    { path: "/Lotus/Types/Game/KubrowPet/Eggs/KubrowEgg", qty: 1, minBuildVersion: gameToBuildVersionInt["14.0.0"] },
+    {
+        path: "/Lotus/Types/Game/CatbrowPet/CatbrowGeneticSignature",
+        qty: 5,
+        minBuildVersion: gameToBuildVersionInt["18.5.0"]
+    },
+    { path: "/Lotus/Types/Items/MiscItems/Eventium", qty: 5, minBuildVersion: gameToBuildVersionInt["14.0.0"] },
+    { path: "/Lotus/Types/Items/MiscItems/Alertium", qty: 1, minBuildVersion: gameToBuildVersionInt["17.12.0"] },
+    { path: "/Lotus/Types/Items/MiscItems/VoidTearDrop", qty: 20, minBuildVersion: gameToBuildVersionInt["18.13.3"] }
 ];
 
 const alertAuras = [
@@ -5415,7 +5389,7 @@ const getEligibleAlertNodes = (regions: Record<string, IRegion>, buildVersion: n
 
         if (
             nodeData.systemIndex == 16 || // Deimos/Derelict
-            nodeData.systemIndex > 18 // Kuva fortress and more modern things
+            nodeData.systemIndex >= 18 // Kuva fortress and more modern things
         ) {
             continue;
         }
@@ -5603,226 +5577,127 @@ const generateSeededAlert = async (alertIndex: number, buildVersion: number): Pr
     const nodeData = regions[node];
 
     const isPreU14 = buildVersion < gameToBuildVersionInt["14.0.0"];
+    const isPreStarChart3 = buildVersion < gameToBuildVersionInt["18.16.0"];
     const isArch = isArchwingMission(nodeData);
 
-    const factions = (
-        (isArch ? ["FC_GRINEER", "FC_CORPUS"] : ["FC_GRINEER", "FC_CORPUS", "FC_INFESTATION"]) satisfies TFaction[]
-    ).filter(faction => Object.values(regions).some(node => node.faction == faction && node.enemySpec));
-    const faction: TFaction = rng.randomInt(0, 9) < 7 ? (nodeData.faction as TFaction) : rng.randomElement(factions)!;
+    const modernRegions: Partial<Record<string, IRegion>> = ExportRegions;
+    const tileset = modernRegions[node]?.tileset;
+    const candidates = eligibleNodes
+        .filter(id => isPreStarChart3 || id == node || (tileset && modernRegions[id]?.tileset == tileset))
+        .map(id => regions[id])
+        .filter(x => isArchwingMission(x) == isArch && (x.faction == "FC_OROKIN") == (nodeData.faction == "FC_OROKIN"));
+    const missionType = rng.randomElement([...new Set(candidates.map(x => x.missionType))])!;
+    const sameTypeNodes = candidates.filter(x => x.missionType == missionType);
+    const { levelOverride, customAdvancedSpawners, ...levelNode } = rng.randomElement(sameTypeNodes)!;
 
-    const missionTypes: TMissionType[] = [
-        "MT_SURVIVAL",
-        "MT_DEFENSE",
-        "MT_RESCUE",
-        "MT_CAPTURE",
-        "MT_EXTERMINATION",
-        "MT_SABOTAGE",
-        "MT_MOBILE_DEFENSE",
-        "MT_INTEL"
-    ];
-    let missionType: TMissionType;
-    let levelOverride = nodeData.levelOverride;
-    let enemySpec = nodeData.enemySpec;
-    let extraEnemySpec = nodeData.extraEnemySpec;
-
-    if (isPreU14) {
-        missionType = nodeData.missionType;
-    } else {
-        missionType = rng.randomInt(0, 9) < 7 ? nodeData.missionType : rng.randomElement(missionTypes)!;
-    }
-
-    if (missionType !== nodeData.missionType) {
-        levelOverride = undefined;
-    }
-
-    if (isArch) {
-        missionType = rng.randomElement(
-            faction == "FC_GRINEER"
-                ? ["MT_EXTERMINATION", "MT_MOBILE_DEFENSE", "MT_TERRITORY", "MT_PURSUIT"]
-                : ["MT_EXTERMINATION", "MT_MOBILE_DEFENSE", "MT_SABOTAGE", "MT_RACE"]
-        )!;
-    }
-
-    if (missionType !== nodeData.missionType || faction !== nodeData.faction) {
-        let foundEnemySpec: string | undefined = undefined;
-        let foundExtraEnemySpec: string | undefined = undefined;
-
-        if (isArch) {
-            const targetTileset =
-                faction == "FC_GRINEER" ? "ArchwingGrineerSpaceTileset" : "ArchwingCorpusTrenchrunTileset";
-            foundEnemySpec = rng.randomElement(ExportTilesets[targetTileset].missions[missionType]!.enemySpecs!)!;
-        }
-
-        if (!foundEnemySpec) {
-            const nodes = Object.values(regions).filter(node => node.faction == faction && node.enemySpec);
-            const node = nodes.find(node => node.missionType == missionType) ?? nodes[0];
-
-            foundEnemySpec = node.enemySpec;
-            foundExtraEnemySpec = node.extraEnemySpec;
-        }
-
-        enemySpec = foundEnemySpec;
-        extraEnemySpec = foundExtraEnemySpec;
-    }
-
-    const difficulty = rng.randomInt(10, 99) / 100;
-    const minEnemyLevel = 10 + Math.round(difficulty * 20);
-    const maxEnemyLevel = minEnemyLevel + rng.randomInt(5, 10);
-
-    let rewardCredits = 2000 + Math.round(difficulty * 180) * 100;
-    let rewardItems: string[] | undefined = undefined;
-    let rewardCountedItems: { ItemType: string; ItemCount: number }[] | undefined = undefined;
-    let isNightmare = false;
-
-    const filteredStdRes = [...alertStandardResources];
-    if (buildVersion >= gameToBuildVersionInt["14.0.0"]) {
-        filteredStdRes.push({ path: "/Lotus/Types/Items/MiscItems/ArgonCrystal", qty: 1 });
-    }
-    if (buildVersion >= gameToBuildVersionInt["10.8.0"]) {
-        filteredStdRes.push({ path: "/Lotus/Types/Items/MiscItems/OxiumAlloy", qty: 300 });
-    }
-    if (buildVersion >= gameToBuildVersionInt["15.5.0"]) {
-        filteredStdRes.push({ path: "/Lotus/Types/Items/MiscItems/Tellurium", qty: 1 });
-    }
-
-    const filteredSpecRes: { path: string; qty: number }[] = [];
-    if (buildVersion >= gameToBuildVersionInt["14.0.0"]) {
-        filteredSpecRes.push({ path: "/Lotus/Types/Game/KubrowPet/Eggs/KubrowEgg", qty: 1 });
-    }
-    if (buildVersion >= gameToBuildVersionInt["18.5.0"]) {
-        filteredSpecRes.push({ path: "/Lotus/Types/Game/CatbrowPet/CatbrowGeneticSignature", qty: 5 });
-    }
-    if (buildVersion >= gameToBuildVersionInt["14.0.0"]) {
-        filteredSpecRes.push({ path: "/Lotus/Types/Items/MiscItems/Eventium", qty: 5 });
-    }
-    if (buildVersion >= gameToBuildVersionInt["17.12.0"]) {
-        filteredSpecRes.push({ path: "/Lotus/Types/Items/MiscItems/Alertium", qty: 1 });
-    }
-    if (buildVersion >= gameToBuildVersionInt["18.13.3"]) {
-        filteredSpecRes.push({ path: "/Lotus/Types/Items/MiscItems/VoidTearDrop", qty: 20 });
-    }
-
-    const filteredOrkinBP = [...alertOrokinBP];
-    if (buildVersion >= gameToBuildVersionInt["13.0.0"]) {
-        filteredOrkinBP.push("/Lotus/Types/Recipes/Components/FormaBlueprint");
-    }
-
-    const categories: { name: string; weight: number }[] = [
-        { name: "CREDITS", weight: 60 },
-        { name: "STANDARD_RESOURCES", weight: 120 },
-        { name: "ENDO", weight: 40 },
-        { name: "ALT_HELMETS", weight: 80 },
-        { name: "WEAPONS", weight: 35 },
-        { name: "AURAS", weight: 18 },
-        { name: "OROKIN_BP", weight: 4 }
-    ];
-    if (buildVersion >= gameToBuildVersionInt["7.11.0"]) categories.push({ name: "VAUBAN_PARTS", weight: 7 });
-    if (buildVersion >= gameToBuildVersionInt["9.1.0"]) categories.push({ name: "NIGHTMARE_MODS", weight: 30 });
-    if (buildVersion >= gameToBuildVersionInt["14.0.0"]) categories.push({ name: "SPECIAL_RESOURCES", weight: 10 });
-
-    let totalWeight = 0;
-    for (const cat of categories) {
-        totalWeight += cat.weight;
-    }
-    let roll = rng.randomInt(0, totalWeight * 100) / 100;
-    let selectedCategory = "STANDARD_RESOURCES";
-    for (const cat of categories) {
-        if (roll < cat.weight) {
-            selectedCategory = cat.name;
-            break;
-        }
-        roll -= cat.weight;
-    }
-
-    switch (selectedCategory) {
-        case "CREDITS": {
-            rewardCredits = 5000 + Math.round(difficulty * 150) * 100;
-            break;
-        }
-        case "STANDARD_RESOURCES": {
-            const res = rng.randomElement(filteredStdRes)!;
-            rewardCountedItems = [{ ItemType: res.path, ItemCount: res.qty }];
-            break;
-        }
-        case "ENDO": {
-            const isPreU19 = buildVersion < gameToBuildVersionInt["19.0.1"];
-            const endoRoll = rng.randomInt(0, 99);
-            if (isPreU19) {
-                let corePath = "/Lotus/Upgrades/Mods/FusionCores/CoreClassCommonThree";
-                if (endoRoll < 60) {
-                    corePath = "/Lotus/Upgrades/Mods/FusionCores/CoreClassCommonThree";
-                } else if (endoRoll < 90) {
-                    corePath = "/Lotus/Upgrades/Mods/FusionCores/CoreClassUncommonFive";
-                } else {
-                    corePath = "/Lotus/Upgrades/Mods/FusionCores/CoreClassRareFive";
-                }
-                rewardItems = [toStoreItem(corePath)];
-            } else {
-                let endoPath = "/Lotus/StoreItems/Upgrades/Mods/FusionBundles/AlertFusionBundleSmall";
-                if (endoRoll < 60) {
-                    endoPath = "/Lotus/StoreItems/Upgrades/Mods/FusionBundles/AlertFusionBundleSmall";
-                } else if (endoRoll < 90) {
-                    endoPath = "/Lotus/StoreItems/Upgrades/Mods/FusionBundles/AlertFusionBundleMedium";
-                } else {
-                    endoPath = "/Lotus/StoreItems/Upgrades/Mods/FusionBundles/AlertFusionBundleLarge";
-                }
-                rewardItems = [endoPath];
-            }
-            break;
-        }
-        case "SPECIAL_RESOURCES": {
-            const res = rng.randomElement(filteredSpecRes)!;
-            rewardCountedItems = [{ ItemType: res.path, ItemCount: res.qty }];
-            break;
-        }
-        case "AURAS": {
-            const isPreU9 = buildVersion < gameToBuildVersionInt["9.0.0"];
-            const aura = rng.randomElement(alertAuras)!;
-            if (isPreU9) {
-                const auraPath = aura
-                    .replace("/Lotus/Upgrades/Mods/Aura/", "/Lotus/Types/Cards/")
-                    .replace("AuraMod", "Buff");
-                rewardItems = [toStoreItem(auraPath)];
-            } else {
-                rewardItems = [toStoreItem(aura)];
-            }
-            break;
-        }
-        case "ALT_HELMETS": {
-            const filteredHelmets = getFilteredAlertHelmets(buildVersion);
-            const helmet = getVersionAppropriateHelmet(rng.randomElement(filteredHelmets)!, buildVersion);
-            rewardItems = [toStoreItem(helmet)];
-            break;
-        }
-        case "VAUBAN_PARTS": {
-            const part = rng.randomElement(alertVaubanParts)!;
-            rewardItems = [toStoreItem(part)];
-            break;
-        }
-        case "WEAPONS": {
-            const filteredWeapons = getFilteredAlertWeapons(buildVersion);
-            const weapon = rng.randomElement(filteredWeapons)!;
-            rewardItems = [toStoreItem(weapon)];
-            break;
-        }
-        case "NIGHTMARE_MODS": {
-            const nmMod = rng.randomElement(alertNightmareMods)!;
-            rewardItems = [toStoreItem(nmMod)];
-            isNightmare = true;
-            break;
-        }
-        case "OROKIN_BP": {
-            const specialBP = rng.randomElement(filteredOrkinBP)!;
-            rewardItems = [toStoreItem(specialBP)];
-            break;
+    const factionRoll = rng.randomInt(0, 99);
+    let enemyFaction = levelNode.faction;
+    if (factionRoll < 20) {
+        enemyFaction = "FC_INFESTATION";
+    } else if (factionRoll < 25) {
+        if (levelNode.faction == "FC_GRINEER") {
+            enemyFaction = "FC_CORPUS";
+        } else if (levelNode.faction == "FC_CORPUS") {
+            enemyFaction = "FC_GRINEER";
         }
     }
+    let enemyNode: Pick<IRegion, "faction" | "enemySpec" | "extraEnemySpec"> = levelNode;
+    if (!isArch && enemyFaction != levelNode.faction) {
+        const enemyNodes = eligibleNodes
+            .map(id => regions[id])
+            .filter(x => x.missionType == missionType && x.faction == enemyFaction && !isArchwingMission(x));
+        enemyNode = rng.randomElement(enemyNodes) ?? levelNode;
+    }
+    const { enemySpec, extraEnemySpec } = enemyNode;
+    const faction = enemyNode.faction!;
+
+    const difficulty = rng.randomInt(75, 100) / 100;
+    const levelBonus = rng.randomInt(3, 4);
+    const minEnemyLevel = nodeData.minEnemyLevel + levelBonus;
+    const maxEnemyLevel = nodeData.maxEnemyLevel + levelBonus;
+
+    const isSharkwing = missionType != "MT_DEFENSE" && !!levelOverride?.includes("GrineerOcean");
+
+    let maxWaveNum: number | undefined;
+    if (missionType == "MT_INTEL" && buildVersion >= gameToBuildVersionInt["15.13.0"]) {
+        maxWaveNum = 2; // client has no default for the number of vaults
+    } else if (!isPreStarChart3) {
+        if (missionType == "MT_DEFENSE") {
+            maxWaveNum = buildVersion < gameToBuildVersionInt["38.5.0"] ? 10 : 6;
+        } else if (missionType == "MT_SURVIVAL") {
+            maxWaveNum = 10;
+        } else if (missionType == "MT_TERRITORY") {
+            maxWaveNum = 2;
+        }
+    }
+
+    const rewardCredits = 2000 + rng.randomInt(minEnemyLevel, Math.max(minEnemyLevel, maxEnemyLevel - 1)) * 300;
+    const orokinBlueprints =
+        buildVersion >= gameToBuildVersionInt["13.0.0"]
+            ? [...alertOrokinBP, "/Lotus/Types/Recipes/Components/FormaBlueprint"]
+            : alertOrokinBP;
+    const auras =
+        buildVersion < gameToBuildVersionInt["9.0.0"]
+            ? alertAuras.map(x =>
+                  x.replace("/Lotus/Upgrades/Mods/Aura/", "/Lotus/Types/Cards/").replace("AuraMod", "Buff")
+              )
+            : alertAuras;
+    const helmets = getFilteredAlertHelmets(buildVersion).map(x => getVersionAppropriateHelmet(x, buildVersion));
+    const [smallEndo, mediumEndo, largeEndo] =
+        buildVersion < gameToBuildVersionInt["19.0.1"]
+            ? [
+                  "/Lotus/Upgrades/Mods/FusionCores/CoreClassCommonThree",
+                  "/Lotus/Upgrades/Mods/FusionCores/CoreClassUncommonFive",
+                  "/Lotus/Upgrades/Mods/FusionCores/CoreClassRareFive"
+              ]
+            : [
+                  "/Lotus/Upgrades/Mods/FusionBundles/AlertFusionBundleSmall",
+                  "/Lotus/Upgrades/Mods/FusionBundles/AlertFusionBundleMedium",
+                  "/Lotus/Upgrades/Mods/FusionBundles/AlertFusionBundleLarge"
+              ];
+
+    const { items, resources, isNightmare } = rng.randomReward<{
+        name: string;
+        probability: number;
+        items?: string[];
+        resources?: IAlertResource[];
+        isNightmare?: boolean;
+    }>([
+        { name: "CREDITS", probability: 240 },
+        { name: "STANDARD_RESOURCES", probability: 120, resources: alertStandardResources },
+        { name: "ENDO_SMALL", probability: 24, items: [smallEndo] },
+        { name: "ENDO_MEDIUM", probability: 12, items: [mediumEndo] },
+        { name: "ENDO_LARGE", probability: 4, items: [largeEndo] },
+        { name: "ALT_HELMETS", probability: 80, items: helmets },
+        { name: "WEAPONS", probability: 35, items: getFilteredAlertWeapons(buildVersion) },
+        { name: "AURAS", probability: 18, items: auras },
+        { name: "OROKIN_BP", probability: 4, items: orokinBlueprints },
+        {
+            name: "VAUBAN_PARTS",
+            probability: buildVersion >= gameToBuildVersionInt["7.11.0"] ? 7 : 0,
+            items: alertVaubanParts
+        },
+        {
+            name: "NIGHTMARE_MODS",
+            probability: buildVersion >= gameToBuildVersionInt["9.1.0"] ? 30 : 0,
+            items: alertNightmareMods,
+            isNightmare: true
+        },
+        {
+            name: "SPECIAL_RESOURCES",
+            probability: buildVersion >= gameToBuildVersionInt["14.0.0"] ? 10 : 0,
+            resources: alertSpecialResources
+        }
+    ])!;
+    const rewardItems = items && [toStoreItem(rng.randomElement(items)!)];
+    const resource = resources && rng.randomElement(resources.filter(x => buildVersion >= (x.minBuildVersion ?? 0)))!;
+    const rewardCountedItems = resource && [{ ItemType: resource.path, ItemCount: resource.qty }];
 
     let durationMs = ALERT_BASE_DURATION_MS + rng.randomInt(0, 40) * 60 * 1000;
     let multiplier = 1;
-    if (rewardItems && rewardItems.length > 0) {
+    if (rewardItems) {
         multiplier = alertDurationMultipliers.get(fromStoreItem(rewardItems[0])) ?? 1;
-    } else if (rewardCountedItems && rewardCountedItems.length > 0) {
+    } else if (rewardCountedItems) {
         multiplier = alertDurationMultipliers.get(rewardCountedItems[0].ItemType) ?? 1;
     }
     durationMs = Math.round(durationMs * multiplier);
@@ -5856,11 +5731,14 @@ const generateSeededAlert = async (alertIndex: number, buildVersion: number): Pr
             levelOverride: levelOverride,
             enemySpec: enemySpec,
             extraEnemySpec: extraEnemySpec,
+            customAdvancedSpawners: customAdvancedSpawners,
             minEnemyLevel: minEnemyLevel,
             maxEnemyLevel: maxEnemyLevel,
+            maxWaveNum: maxWaveNum,
             descText: descText,
-            nightmare: isNightmare || undefined,
-            archwingRequired: isArchwingMission(nodeData) || undefined
+            nightmare: isNightmare,
+            archwingRequired: isArch || isSharkwing || undefined,
+            isSharkwingMission: isSharkwing || undefined
         }
     };
 
@@ -5932,6 +5810,51 @@ export const populateAlerts = async (worldState: IWorldState): Promise<void> => 
     }
 };
 
+const galleonRescueAlertOidPrefix = "7e5c0e7e5c0e7e5c0e";
+
+export const getNodeFromGalleonRescueAlertOid = (oid: string): string | undefined =>
+    oid.startsWith(galleonRescueAlertOidPrefix)
+        ? `SolNode${parseInt(oid.substring(galleonRescueAlertOidPrefix.length))}`
+        : undefined;
+
+export const populateGalleonRescueAlerts = async (
+    worldState: IWorldState,
+    missions: IMissionDatabase[]
+): Promise<void> => {
+    const buildVersion = buildVersionToInt(worldState.BuildLabel);
+    const regions = await getRegions(buildVersion);
+    const completedNodes = new Set(missions.filter(x => x.Completes > 0).map(x => x.Tag));
+    for (const [node, region] of Object.entries(regions)) {
+        if (
+            region.missionType == "MT_RESCUE" &&
+            region.levelOverride?.includes("GrineerGalleon") &&
+            !completedNodes.has(node) &&
+            Object.entries(regions).some(([key, value]) => completedNodes.has(key) && value.nextNodes.includes(node))
+        ) {
+            worldState.Alerts.push({
+                _id: toOid2(
+                    galleonRescueAlertOidPrefix + node.substring("SolNode".length).padStart(6, "0"),
+                    buildVersion
+                ),
+                Activation: toMongoDate2(0, buildVersion),
+                Expiry: toMongoDate2(2000000000_000, buildVersion),
+                MissionInfo: {
+                    location: node,
+                    completeTag: node,
+                    missionType: "MT_RESCUE",
+                    faction: region.faction as TFaction,
+                    difficulty: 0.1,
+                    levelOverride: "/Lotus/Levels/Proc/Corpus/CorpusLevel",
+                    enemySpec: region.enemySpec,
+                    minEnemyLevel: region.minEnemyLevel,
+                    maxEnemyLevel: region.maxEnemyLevel,
+                    descText: `${region.name} is bugged in this version. Use this alert to complete it instead!`
+                }
+            });
+        }
+    }
+};
+
 export const populateIceBladeChampion = async (worldState: IWorldState): Promise<void> => {
     if (!worldState.Tmp || buildVersionToInt(worldState.BuildLabel) < gameToBuildVersionInt["44.0.0"]) return;
     const champion = await IceBladeChampion.findOne({});
@@ -5946,7 +5869,11 @@ export const populateIceBladeChampion = async (worldState: IWorldState): Promise
 };
 
 export const updateWorldStateCollections = async (): Promise<void> => {
-    await Promise.all([updateFissures(), updateDailyDeal(), updateInvasions()]);
+    await Promise.all([
+        updateFissures(),
+        updateDailyDeal(),
+        updateConstructionProjects(Date.now()).then(updateInvasions)
+    ]);
 };
 
 const pushConclaveDaily = (
@@ -6102,6 +6029,7 @@ const generateGoalAlert = (tag: string, alertIdx: number, wsAlerts: IAlert[], bu
         Object.entries(ExportRegions).filter(
             ([nodeTag, node]) =>
                 genMeta.allowedSystemIndexes.includes(node.systemIndex) &&
+                !nodeTag.startsWith("EventNode") && // not an event node
                 node.nodeType != 3 && // not hub
                 node.nodeType != 7 && // not junction
                 !["MT_ASSASSINATION", "MT_LANDSCAPE", "MT_RAILJACK", "MT_PVPVE", "MT_PVP", "MT_ARENA"].includes(

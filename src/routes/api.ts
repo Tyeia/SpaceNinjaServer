@@ -101,6 +101,7 @@ import { hubBlessingController } from "../controllers/api/hubBlessingController.
 import { iceBladeChallengeController } from "../controllers/api/iceBladeChallengeController.ts";
 import { inboxController } from "../controllers/api/inboxController.ts";
 import { infestedFoundryController } from "../controllers/api/infestedFoundryController.ts";
+import { invasionsController } from "../controllers/api/invasionsController.ts";
 import { inventoryController } from "../controllers/api/inventoryController.ts";
 import { inventorySlotsController } from "../controllers/api/inventorySlotsController.ts";
 import { joinSessionGetController, joinSessionPostController } from "../controllers/api/joinSessionController.ts";
@@ -131,6 +132,7 @@ import { queueDojoComponentDestructionController } from "../controllers/api/queu
 import { redeemPromoCodeController } from "../controllers/api/redeemPromoCodeController.ts";
 import { reduceGuildTierController } from "../controllers/api/reduceGuildTierController.ts";
 import { refillRevivesController } from "../controllers/api/refillRevivesController.ts";
+import { relayConstructionContributionController } from "../controllers/api/relayConstructionContributionController.ts";
 import { releasePetController } from "../controllers/api/releasePetController.ts";
 import { removeFriendGetController, removeFriendPostController } from "../controllers/api/removeFriendController.ts";
 import { removeFromAllianceController } from "../controllers/api/removeFromAllianceController.ts";
@@ -148,6 +150,7 @@ import { saveMiscDataController } from "../controllers/api/saveMiscDataControlle
 import { saveSettingsController } from "../controllers/api/saveSettingsController.ts";
 import { saveVaultAutoContributeController } from "../controllers/api/saveVaultAutoContributeController.ts";
 import { sellController } from "../controllers/api/sellController.ts";
+import { sendEmailItemController } from "../controllers/api/sendEmailItemController.ts";
 import { sendMsgToInBoxController } from "../controllers/api/sendMsgToInBoxController.ts";
 import { sendPetToStasisController } from "../controllers/api/sendPetToStasisController.ts";
 import { setActiveQuestController } from "../controllers/api/setActiveQuestController.ts";
@@ -192,6 +195,7 @@ import { unlockShipFeatureController } from "../controllers/api/unlockShipFeatur
 import { updateAlignmentController } from "../controllers/api/updateAlignmentController.ts";
 import { updateChallengeProgressController } from "../controllers/api/updateChallengeProgressController.ts";
 import { updateQuestController } from "../controllers/api/updateQuestController.ts";
+import { updateReactionController } from "../controllers/api/updateReactionController.ts";
 import { updateSessionGetController, updateSessionPostController } from "../controllers/api/updateSessionController.ts";
 import { updateSongChallengeController } from "../controllers/api/updateSongChallengeController.ts";
 import { updateThemeController } from "../controllers/api/updateThemeController.ts";
@@ -199,6 +203,7 @@ import { upgradeCrewShipController } from "../controllers/api/upgradeCrewShipCon
 import { upgradeOperatorController } from "../controllers/api/upgradeOperatorController.ts";
 import { upgradesController } from "../controllers/api/upgradesController.ts";
 import { valenceSwapController } from "../controllers/api/valenceSwapController.ts";
+import { wagerController } from "../controllers/api/wagerController.ts";
 import { versionController } from "../controllers/api/versionController.ts";
 import { wishlistController } from "../controllers/api/wishlistController.ts";
 import { worldStateController } from "../controllers/dynamic/worldStateController.ts";
@@ -364,6 +369,7 @@ apiRouter.post("/iceBladeChallenge.php", iceBladeChallengeController);
 apiRouter.post("/inbox.php", inboxController); // from ~U15, don't know when they changed it to GET
 apiRouter.post("/infestedFoundry.php", infestedFoundryController);
 apiRouter.post("/instantCompleteRecipe.php", claimCompletedRecipeController); // U8
+apiRouter.post("/invasions.php", invasionsController); // U20 and below
 apiRouter.post("/inventory.php", inventoryController); // used by companion app
 apiRouter.post("/inventorySlots.php", inventorySlotsController);
 apiRouter.post("/joinSession.php", joinSessionPostController);
@@ -388,6 +394,7 @@ apiRouter.post("/purchase.php", purchasePostController);
 apiRouter.post("/questControl.php", questControlController); // U17
 apiRouter.post("/redeemPromoCode.php", redeemPromoCodeController);
 apiRouter.post("/refillRevives.php", refillRevivesController);
+apiRouter.post("/relayConstructionContribution.php", relayConstructionContributionController); // U23.6
 apiRouter.post("/releasePet.php", releasePetController);
 apiRouter.post("/removeFriend.php", removeFriendPostController);
 apiRouter.post("/removeFromGuild.php", removeFromGuildPostController);
@@ -403,6 +410,7 @@ apiRouter.post("/saveMiscData.php", saveMiscDataController);
 apiRouter.post("/saveSettings.php", saveSettingsController);
 apiRouter.post("/saveVaultAutoContribute.php", saveVaultAutoContributeController);
 apiRouter.post("/sell.php", sellController);
+apiRouter.post("/sendEmailItem.php", sendEmailItemController);
 apiRouter.post("/sendMsgToInBox.php", sendMsgToInBoxController);
 apiRouter.post("/sendPetToStasis.php", sendPetToStasisController); // < U28
 apiRouter.post("/setBadlandBudgetCaps.php", setBadlandBudgetCapsController);
@@ -440,12 +448,14 @@ apiRouter.post("/updateChallengeProgress.php", updateChallengeProgressController
 apiRouter.post("/updateInventory.php", missionInventoryUpdateController); // U26 and below
 apiRouter.post("/updateNodeIntros.php", genericUpdateController);
 apiRouter.post("/updateQuest.php", updateQuestController);
+apiRouter.post("/updateReaction.php", updateReactionController);
 apiRouter.post("/updateSession.php", updateSessionPostController);
 apiRouter.post("/updateSongChallenge.php", updateSongChallengeController);
 apiRouter.post("/updateTheme.php", updateThemeController);
 apiRouter.post("/upgradeCrewShip.php", upgradeCrewShipController);
 apiRouter.post("/upgrades.php", upgradesController);
 apiRouter.post("/valenceSwap.php", valenceSwapController);
+apiRouter.post("/wager.php", wagerController);
 apiRouter.post("/wishlist.php", wishlistController);
 
 export { apiRouter };

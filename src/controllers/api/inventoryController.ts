@@ -1,7 +1,8 @@
 import type { Request, RequestHandler } from "express";
-import { getAccountForRequest, getBuildVersion } from "../../services/loginService.ts";
+import { getAccountBuildVersion, getAccountForRequest, getBuildVersion } from "../../services/loginService.ts";
 import type { TInventoryDatabaseDocument } from "../../models/inventoryModels/inventoryModel.ts";
 import { config, shouldDoServerQol } from "../../services/configService.ts";
+import { allDailyAffiliationKeys } from "../../helpers/dailyAffiliationHelpers.ts";
 import allDialogue from "../../../static/fixed_responses/allDialogue.json" with { type: "json" };
 import allPopups from "../../../static/fixed_responses/allPopups.json" with { type: "json" };
 import type { ILoadoutDatabase } from "../../types/saveLoadoutTypes.ts";
@@ -20,15 +21,12 @@ import {
     loadoutKeysLegacy
 } from "../../types/inventoryTypes/inventoryTypes.ts";
 import type { IPolarity } from "../../types/inventoryTypes/commonInventoryTypes.ts";
-import type { ICountedItem } from "warframe-public-export-plus";
 import { ExportArcanes, ExportResources, ExportWarframes, ExportWeapons } from "warframe-public-export-plus";
 import { applyCheatsToInfestedFoundry, handleSubsumeCompletion } from "../../services/infestedFoundryService.ts";
 import {
     addEmailItem,
-    addItem,
     addMiscItems,
     addMods,
-    allDailyAffiliationKeys,
     checkCalendarAutoAdvance,
     cleanupInventory,
     createLibraryDailyTask,
@@ -36,17 +34,23 @@ import {
     ensureUserHasFounderHonoria,
     ensureUserHasSteelPathRewards,
     getCalendarProgress,
+    getDailyFocusLimit,
     getInventory,
+    handleDateEmails,
+    handleProgressEmails,
+    handleTauEmails,
     handleTauMemories,
     MAX_CARDS_PER_MOD,
     PRE_U40_MAX_KUBROW_EGGS,
     petsHaveIntegrity,
-    migratePetSlots
+    migratePetSlots,
+    unfoldRivensForResponse
 } from "../../services/inventoryService.ts";
 import { logger } from "../../utils/logger.ts";
 import { mapLegacyLoadoutConfig, mapLegacyLoadoutPresets } from "../../services/loadoutService.ts";
 import { addString, catBreadHash } from "../../helpers/stringHelpers.ts";
 import { Types } from "mongoose";
+import { rivenRawToRealWeighted } from "../../helpers/rivenHelper.ts";
 import { getNemesisManifest } from "../../helpers/nemesisHelpers.ts";
 import { getPersonalRooms } from "../../services/personalRoomsService.ts";
 import type { IPersonalRoomsClient } from "../../types/personalRoomsTypes.ts";
@@ -68,8 +72,9 @@ import { unixTimesInMs } from "../../constants/timeConstants.ts";
 import { DailyDeal } from "../../models/worldStateModel.ts";
 import { eEquipmentFeatures } from "../../types/equipmentTypes.ts";
 import { generateRewardSeed } from "../../services/rngService.ts";
-import { getCalendarSeason, getInvasionByOid, getWorldStateTime } from "../../services/worldStateService.ts";
-import { createMessage, getInboxFilter } from "../../services/inboxService.ts";
+import { getCalendarSeason, getWorldStateTime } from "../../services/worldStateService.ts";
+import { payCompletedInvasions } from "../../services/invasionService.ts";
+import { getInboxFilter } from "../../services/inboxService.ts";
 import gameToBuildVersionInt from "../../constants/gameToBuildVersionInt.ts";
 import { PendingTrade } from "../../models/tradingModel.ts";
 import { exportTrade } from "../../services/tradingService.ts";
@@ -94,7 +99,7 @@ export const inventoryController: RequestHandler = async (request, response) => 
         for (const key of allDailyAffiliationKeys) {
             inventory[key] = 16000 + inventory.PlayerLevel * 500;
         }
-        inventory.DailyFocus = 250000 + inventory.PlayerLevel * 5000;
+        inventory.DailyFocus = getDailyFocusLimit(buildVersion, inventory.PlayerLevel);
         inventory.GiftsRemaining = Math.max(8, inventory.PlayerLevel);
         inventory.TradesRemaining = inventory.PlayerLevel;
         if (inventory.Founder) {
@@ -108,10 +113,8 @@ export const inventoryController: RequestHandler = async (request, response) => 
             const daysPassed = today - lastLoginDay;
 
             const petStatsDecay =
-                !shouldDoServerQol(
-                    "noPetStatDecay",
-                    account.BuildLabel ? buildVersionToInt(account.BuildLabel) : buildVersion
-                ) && inventory.KubrowPets.some(x => x.Details.Integrity !== undefined);
+                !shouldDoServerQol("noPetStatDecay", getAccountBuildVersion(account)) &&
+                inventory.KubrowPets.some(x => x.Details.Integrity !== undefined);
             const integrityDecays =
                 petStatsDecay &&
                 !(await getPersonalRooms(account._id.toString(), "Ship.Features")).Ship.Features.includes(
@@ -282,66 +285,7 @@ export const inventoryController: RequestHandler = async (request, response) => 
         //await inventory.save();
     }
 
-    for (let i = 0; i != inventory.QualifyingInvasions.length; ) {
-        const qi = inventory.QualifyingInvasions[i];
-        let completion = qi.Completion;
-        if (!completion) {
-            const invasion = await getInvasionByOid(qi.invasionId.toString());
-            if (!invasion) {
-                logger.debug(`removing QualifyingInvasions entry for unknown invasion: ${qi.invasionId.toString()}`);
-                inventory.QualifyingInvasions.splice(i, 1);
-                continue;
-            }
-            if (invasion.Completed) {
-                completion = {
-                    Faction: invasion.Faction,
-                    DefenderFaction: invasion.DefenderFaction,
-                    AttackerReward: [...(invasion.AttackerReward.countedItems ?? [])],
-                    DefenderReward: [...(invasion.DefenderReward.countedItems ?? [])]
-                };
-            }
-        }
-        if (completion) {
-            let factionSidedWith: string | undefined;
-            let battlePay: readonly ICountedItem[] | undefined;
-            if (qi.Delta >= 3) {
-                factionSidedWith = completion.Faction;
-                battlePay = completion.AttackerReward;
-            } else if (qi.Delta <= -3) {
-                factionSidedWith = completion.DefenderFaction;
-                battlePay = completion.DefenderReward;
-            }
-            if (factionSidedWith && battlePay?.length) {
-                logger.debug(`invasion pay from ${factionSidedWith}`, { battlePay });
-                // Decoupling rewards from the inbox message because it may delete itself without being read
-                for (const item of battlePay) {
-                    await addItem(inventory, item.ItemType, item.ItemCount);
-                }
-                await createMessage(account._id, [
-                    {
-                        sndr:
-                            factionSidedWith == "FC_GRINEER"
-                                ? "/Lotus/Language/Menu/GrineerInvasionLeader"
-                                : "/Lotus/Language/Menu/CorpusInvasionLeader",
-                        msg: `/Lotus/Language/G1Quests/${factionSidedWith}_InvasionThankyouMessageBody`,
-                        sub: `/Lotus/Language/G1Quests/${factionSidedWith}_InvasionThankyouMessageSubject`,
-                        countedAtt: battlePay,
-                        attVisualOnly: true,
-                        icon:
-                            factionSidedWith == "FC_GRINEER"
-                                ? "/Lotus/Interface/Icons/Npcs/EliteRifleLancerAvatar.png" // Source: https://www.reddit.com/r/Warframe/comments/1aj4usx/battle_pay_worth_10_plat/, https://www.youtube.com/watch?v=XhNZ6ai6BOY
-                                : "/Lotus/Interface/Icons/Npcs/CrewmanNormal.png", // My best source for this is https://www.youtube.com/watch?v=rxrCCFm73XE around 1:37
-                        // TOVERIFY: highPriority?
-                        endDate: new Date(Date.now() + 86400_000) // TOVERIFY: This type of inbox message seems to automatically delete itself. We'll just delete it after 24 hours, but it's not clear if this is correct.
-                    }
-                ]);
-            }
-            logger.debug(`removing QualifyingInvasions entry for completed invasion: ${qi.invasionId.toString()}`);
-            inventory.QualifyingInvasions.splice(i, 1);
-            continue;
-        }
-        ++i;
-    }
+    await payCompletedInvasions(getAccountBuildVersion(account), inventory);
 
     {
         const now = Date.now();
@@ -374,8 +318,11 @@ export const inventoryController: RequestHandler = async (request, response) => 
             pet.Details.InteractionBonusCap ??= 3;
         }
     }
-    migratePetSlots(inventory, account.BuildLabel ? buildVersionToInt(account.BuildLabel) : buildVersion);
+    migratePetSlots(inventory, getAccountBuildVersion(account));
     await handleTauMemories(inventory);
+    await handleProgressEmails(inventory);
+    await handleTauEmails(inventory);
+    await handleDateEmails(inventory);
 
     if (
         inventory.QuestKeys.some(
@@ -396,6 +343,14 @@ export const inventoryController: RequestHandler = async (request, response) => 
             });
             logger.debug(`adding missing JadeShadowsPart2QuestKeyChain`);
         }
+    }
+
+    if (
+        inventory.QuestKeys.some(x => x.ItemType.endsWith("/TauPrologueKeyChainB") && x.Completed) &&
+        !inventory.QuestKeys.some(x => x.ItemType.endsWith("/TauPrologueKeyChainC"))
+    ) {
+        addQuestKey(inventory, { ItemType: "/Lotus/Types/Keys/TauPrologue/TauPrologueKeyChainC" });
+        logger.debug(`adding missing TauPrologueKeyChainC`);
     }
 
     if (buildVersion < gameToBuildVersionInt["15.0.0"]) {
@@ -475,6 +430,11 @@ export const getInventoryResponse = async (
         const us = trade.a.equals(inventory.accountOwnerId) ? "a" : "b";
         return exportTrade(trade, us);
     });
+
+    if (forWebui) {
+        const personalRooms = await getPersonalRooms(inventory.accountOwnerId, "activeShipId");
+        inventoryResponse.ActiveShipId = toOid(personalRooms.activeShipId);
+    }
 
     if (!forWebui) {
         for (const key of accountCheatBooleans) {
@@ -683,6 +643,23 @@ export const getInventoryResponse = async (
             } else if (obj.ItemCount < -999_999_999) {
                 obj.ItemCount = -999_999_999;
             }
+        }
+    }
+
+    if (!forWebui && !forExport && buildVersion >= gameToBuildVersionInt["7.3.0"]) {
+        inventoryResponse.Upgrades = inventoryResponse.Upgrades.filter(
+            x => !x.ItemType.startsWith("/Lotus/Upgrades/Modules/")
+        );
+    }
+
+    // Unfold stackable riven mods for clients older than U33.5 as they don't exist there and may crash the client
+    if (buildVersion < gameToBuildVersionInt["33.5.0"]) {
+        inventoryResponse.RawUpgrades = inventoryResponse.RawUpgrades.filter(
+            x => !(x.ItemType in rivenRawToRealWeighted)
+        );
+        // Riven mods were introduced in U19
+        if (buildVersion >= buildVersionToInt("2016.11.11.00.00")) {
+            inventoryResponse.Upgrades.push(...unfoldRivensForResponse(inventory));
         }
     }
 
@@ -965,6 +942,15 @@ export const getInventoryResponse = async (
     if (inventoryResponse.GuildId) {
         toLegacyOid(inventoryResponse.GuildId);
     }
+    if (inventoryResponse.LastSortieReward) {
+        const rewards = [inventoryResponse.LastSortieReward].flat();
+        for (const reward of rewards) {
+            toLegacyOid(reward.SortieId);
+        }
+        if (buildVersion < gameToBuildVersionInt["18.4.5"]) {
+            inventoryResponse.LastSortieReward = rewards.at(-1);
+        }
+    }
     for (const item of inventoryResponse.CurrentLoadOutIds) {
         toLegacyOid(item);
     }
@@ -999,8 +985,15 @@ export const getInventoryResponse = async (
         if (pet.Details?.HatchDate) toLegacyDate(pet.Details.HatchDate);
         if (pet.Details?.AvailableDate) toLegacyDate(pet.Details.AvailableDate);
     }
+    for (const mission of inventoryResponse.Missions) {
+        if (mission.RewardsCooldownTime) toLegacyDate(mission.RewardsCooldownTime);
+    }
     toLegacyDate(inventoryResponse.TrainingDate);
     toLegacyDate(inventoryResponse.NextRefill!);
+
+    for (const qi of inventoryResponse.QualifyingInvasions) {
+        toLegacyOid(qi._id);
+    }
 
     if (inventoryResponse.PersonalGoalProgress) {
         for (const progress of inventoryResponse.PersonalGoalProgress) {
@@ -1117,6 +1110,8 @@ export const getInventoryResponse = async (
             inventoryResponse.Cards.push(...unfoldedFusionCores);
             inventoryResponse.Upgrades.push(...unfoldedFusionCores);
         }
+    }
+    if (buildVersion >= gameToBuildVersionInt["5.2.0"]) {
         for (const rawUpgrade of inventoryResponse.RawUpgrades) {
             const id = inventory.RawUpgrades.find(x => x.ItemType == rawUpgrade.ItemType)?._id;
             if (id) {

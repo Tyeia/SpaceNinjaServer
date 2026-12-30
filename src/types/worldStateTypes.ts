@@ -17,7 +17,7 @@ export interface IWorldState {
     Events: IEvent[];
     Goals: IGoal[] | IGoalV9[];
     Alerts: IAlert[];
-    Sorties: ISortie[];
+    Sorties: (ISortie | ILegacySortie)[];
     LiteSorties: ILiteSortie[];
     SyndicateMissions: ISyndicateMissionInfo[];
     ActiveMissions: IFissure[];
@@ -117,6 +117,7 @@ export interface IAlertMissionInfo {
     faction: TFaction;
     difficulty: number;
     archwingRequired?: boolean;
+    isSharkwingMission?: boolean;
     requiredItems?: string[];
     consumeRequiredItems?: boolean;
     missionReward?: IMissionReward & { randomizedItems?: string };
@@ -131,6 +132,9 @@ export interface IAlertMissionInfo {
     questReq?: string;
     vipAgent?: string;
     leadersAlwaysAllowed?: true;
+    fxLayer?: string;
+    eomBoss?: string;
+    exclusiveWeapon?: string;
     goalTag?: string;
     levelAuras?: string[];
     icon?: string;
@@ -394,7 +398,8 @@ export interface IConstructionEventDatabase {
     Destroyed?: boolean;
 }
 
-interface IInvasionMissionInfo {
+// Before U19, this was a full mission info.
+export interface IInvasionMissionInfo extends Partial<Omit<IAlertMissionInfo, "faction">> {
     seed: number;
     faction: string;
 }
@@ -437,13 +442,29 @@ export interface ISortie {
     _id: IOid;
     Activation: IMongoDate;
     Expiry: IMongoDate;
-    Reward: "/Lotus/Types/Game/MissionDecks/SortieRewards";
+    Reward: string;
     Seed: number;
     Boss: string;
     Variants: {
         missionType: string;
         modifierType: string;
         node: string;
+    }[];
+}
+
+export interface ILegacySortie {
+    _id: IOidWithLegacySupport;
+    Activation: IMongoDateWithLegacySupport;
+    Expiry: IMongoDateWithLegacySupport;
+    Reward: string;
+    ExtraDrops: [];
+    Seed: number;
+    Variants: {
+        bossIndex: number;
+        regionIndex: number;
+        missionIndex: number;
+        modifierIndex: number;
+        node?: string;
     }[];
 }
 
@@ -850,17 +871,7 @@ interface IConstructionProject {
     Tag: string;
     Node: string;
     Activation: IMongoDateWithLegacySupport;
-    EarlyAccess: IMongoDateWithLegacySupport;
-    PublicAccess: IMongoDateWithLegacySupport;
-    Completed: boolean;
-    Phases: IConstructionPhase[];
-}
-
-interface IConstructionPhase {
-    GoalId: IOidWithLegacySupport;
-    Option0: number; // ???
-    Option1: number; // ???
-    RequiredCount: number;
-    RequiredCountGuild: [{ Tier: string }, { Tier: string }, { Tier: string }]; // ???
-    ClanResearchRecipe: string;
+    Tasks: string[];
+    ToolTips: string[];
+    HunterBoostTask: string;
 }

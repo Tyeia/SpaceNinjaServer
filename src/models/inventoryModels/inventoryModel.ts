@@ -23,6 +23,7 @@ import type {
     ISettings,
     IInfestedFoundryDatabase,
     IHelminthResource,
+    IMission,
     IMissionDatabase,
     IConsumedSuit,
     IQuestStage,
@@ -115,6 +116,7 @@ import type {
     IVesselCustomization
 } from "../../types/inventoryTypes/inventoryTypes.ts";
 import { accountCheatBooleans, accountCheatNumbers, equipmentKeys } from "../../types/inventoryTypes/inventoryTypes.ts";
+import { allDailyAffiliationKeys } from "../../helpers/dailyAffiliationHelpers.ts";
 import type { IOid, ITypeCount } from "../../types/commonTypes.ts";
 import type {
     IAbilityOverride,
@@ -304,7 +306,8 @@ const boosterSchema = new Schema<IBooster>(
 const RawUpgrades = new Schema<IRawUpgrade>(
     {
         ItemType: String,
-        ItemCount: Number
+        ItemCount: Number,
+        takenRivens: { type: [Number], default: undefined }
     },
     { id: false }
 );
@@ -318,6 +321,7 @@ RawUpgrades.set("toJSON", {
     transform(_document, returnedObject: Record<string, any>) {
         delete returnedObject._id;
         delete returnedObject.__v;
+        delete returnedObject.takenRivens;
     }
 });
 
@@ -699,10 +703,21 @@ const missionSchema = new Schema<IMissionDatabase>(
     {
         Tag: String,
         Completes: { type: Number, default: 0 },
-        Tier: { type: Number, required: false }
+        Tier: { type: Number, required: false },
+        RewardsCooldownTime: Date
     },
     { _id: false }
 );
+missionSchema.set("toJSON", {
+    transform(_doc, ret: Record<string, any>) {
+        const db = ret as IMissionDatabase;
+        const client = ret as IMission;
+
+        if (db.RewardsCooldownTime) {
+            client.RewardsCooldownTime = toMongoDate(db.RewardsCooldownTime);
+        }
+    }
+});
 
 const questProgressSchema = new Schema<IQuestStage>(
     {
@@ -1042,6 +1057,8 @@ const dialogueSchema = new Schema<IDialogueDatabase>(
         AvailableGiftDate: { type: Date, required: true },
         RankUpExpiry: { type: Date, required: true },
         BountyChemExpiry: { type: Date, required: true },
+        EventExpiry: { type: Date, required: false },
+        lastDateEmail: { type: Date, required: false }, // SNS specific field
         QueuedDialogues: { type: [String], default: [] },
         Gifts: { type: [dialogueGiftSchema], default: [] },
         Booleans: { type: [String], default: [] },
@@ -1057,10 +1074,15 @@ dialogueSchema.set("toJSON", {
         const db = ret as IDialogueDatabase;
         const client = ret as IDialogueClient;
 
+        delete ret.lastDateEmail;
+
         client.AvailableDate = toMongoDate(db.AvailableDate);
         client.AvailableGiftDate = toMongoDate(db.AvailableGiftDate);
         client.RankUpExpiry = toMongoDate(db.RankUpExpiry);
         client.BountyChemExpiry = toMongoDate(db.BountyChemExpiry);
+        if (db.EventExpiry) {
+            client.EventExpiry = toMongoDate(db.EventExpiry);
+        }
     }
 });
 
@@ -1806,20 +1828,7 @@ const inventorySchema = new Schema<IInventoryDatabase, InventoryDocumentProps>(
         //Syndicates Missions completed(Navigation->Syndicate)
         CompletedSyndicates: [String],
         //Daily Syndicates exp
-        DailyAffiliation: { type: Number, default: 16000 },
-        DailyAffiliationPvp: { type: Number, default: 16000 },
-        DailyAffiliationLibrary: { type: Number, default: 16000 },
-        DailyAffiliationCetus: { type: Number, default: 16000 },
-        DailyAffiliationQuills: { type: Number, default: 16000 },
-        DailyAffiliationSolaris: { type: Number, default: 16000 },
-        DailyAffiliationVentkids: { type: Number, default: 16000 },
-        DailyAffiliationVox: { type: Number, default: 16000 },
-        DailyAffiliationEntrati: { type: Number, default: 16000 },
-        DailyAffiliationNecraloid: { type: Number, default: 16000 },
-        DailyAffiliationZariman: { type: Number, default: 16000 },
-        DailyAffiliationKahl: { type: Number, default: 16000 },
-        DailyAffiliationCavia: { type: Number, default: 16000 },
-        DailyAffiliationHex: { type: Number, default: 16000 },
+        ...Object.fromEntries(allDailyAffiliationKeys.map(key => [key, { type: Number, default: 16000 }])),
 
         //Daily Focus limit
         DailyFocus: { type: Number, default: 250000 },
@@ -1988,6 +1997,7 @@ const inventorySchema = new Schema<IInventoryDatabase, InventoryDocumentProps>(
         //like "Alignment": { "Wisdom": 9, "Alignment": 1 },
         Alignment: alignmentSchema,
         AlignmentReplay: alignmentSchema,
+        IndifferenceReaction: String, // "IR_LOVE" | "IR_HATE"
 
         //https://warframe.fandom.com/wiki/Sortie
         CompletedSorties: [String],

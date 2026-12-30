@@ -101,7 +101,7 @@ function openWebSocket() {
                 const granted = msg.permissions.indexOf(perm) != -1;
                 //console.log(`Permission ${perm} was ${granted ? 'granted' : 'denied'}`);
                 document.querySelectorAll(`[data-enabling-permission='${perm}']`).forEach(elm => {
-                    elm.disabled = !granted;
+                    elm.disabled = !granted || elm.hasAttribute("data-nothing-to-add");
                 });
             }
         }
@@ -361,6 +361,11 @@ function buildConfigItem(item, inRow = false) {
             btn.type = "submit";
             btn.setAttribute("data-loc", "cheats_save");
             group.append(input, btn);
+            if (item.unit) {
+                const unit = createElm("span", "input-group-text");
+                unit.setAttribute("data-unit", item.unit);
+                input.after(unit);
+            }
             form.append(labelLine(label, inRow), group);
             addConfigNote(label, item.note);
             registerConfigInput(input);
@@ -460,8 +465,8 @@ function buildConfigItem(item, inRow = false) {
     throw new Error(`unknown config item type: ${item.type}`);
 }
 
-function locAttrs(key, replace) {
-    return replace === undefined ? { "data-loc": key } : { "data-loc": key, "data-loc-replace": replace };
+function locAttrs(key) {
+    return { "data-loc": key };
 }
 
 function serverCheatOption(value) {
@@ -500,6 +505,7 @@ function toServerCheatConfigItem(entry, inRow = false) {
                 min: entry.min,
                 max: entry.max,
                 step: entry.step,
+                unit: entry.unit,
                 float: entry.type == "float"
             };
         case "stringArray": {
@@ -605,6 +611,7 @@ window.webuiDataPromise = new Promise(resolve => {
 
         accountCheats = document.querySelectorAll(".account-cheats input[id]");
         attachAccountCheatsHandlers();
+        attachUniqueCategoryHandlers(webuiData);
 
         resolve(webuiData);
         openWebSocket();
@@ -880,80 +887,77 @@ single.on("route_load", function (event) {
 
 function loc(tag) {
     return ((window.dict ?? {})[tag] ?? tag)
+        .replace("[UNTRANSLATED]", "[EN]")
         .replaceAll("|DISPLAYNAME|", document.querySelector(".displayname").textContent)
         .replaceAll("|EMAIL|", localStorage.getItem("email"));
 }
 
-function locTitle(elm) {
-    const text = loc(elm.getAttribute("data-loc-title"));
-    const val = elm.getAttribute("data-loc-title-replace");
-    return val === null ? text : text.replace("|VAL|", val);
+// texts that reference itemMap are left as they are until it's given, so they don't flicker while it's loading
+function updateLocTexts(itemMap) {
+    for (const [attr, prop] of [
+        ["data-loc", "innerHTML"],
+        ["data-loc-title", "title"],
+        ["data-loc-placeholder", "placeholder"]
+    ]) {
+        document.querySelectorAll(`[${attr}]`).forEach(elm => {
+            const text = replaceTextRefs(locHtml(elm.getAttribute(attr)));
+            const needsItemMap = /\{[^{}]+:itemMap[:}]/.test(text);
+            if (needsItemMap == Boolean(itemMap)) {
+                const html = needsItemMap ? replaceTextRefs(text, itemMap) : text;
+                elm[prop] = prop == "innerHTML" ? html : html.replace(/<[^>]+>/g, "");
+            }
+        });
+    }
+}
+
+function getIntlLang() {
+    const webui_lang = webUITranslations.indexOf(window.lang) == -1 ? "en" : window.lang;
+    return webui_lang == "tc" ? "zh" : webui_lang; // tc isn't valid code for Intl so use zh instead
 }
 
 function updateLocElements() {
-    document.querySelectorAll("[data-loc]").forEach(elm => {
-        elm.innerHTML = loc(elm.getAttribute("data-loc"));
-    });
-    document.querySelectorAll("[data-loc-placeholder]").forEach(elm => {
-        elm.placeholder = loc(elm.getAttribute("data-loc-placeholder"));
-    });
-    document.querySelectorAll("[data-loc-title]").forEach(elm => {
-        elm.title = locTitle(elm);
+    updateLocTexts();
+    document.querySelectorAll("[data-unit]").forEach(elm => {
+        elm.textContent = new Intl.NumberFormat(getIntlLang(), { style: "unit", unit: elm.getAttribute("data-unit") })
+            .formatToParts(5)
+            .find(part => part.type == "unit").value;
     });
     $(".inventory-update-note").text(
         loc(window.have_game_ws ? "general_inventoryUpdateNoteGameWs" : "general_inventoryUpdateNote")
     );
-    window.itemListPromise.then(itemMap => {
-        document.querySelectorAll("[data-loc-itemMap]").forEach(elm => {
-            const key = elm.getAttribute("data-loc-itemMap");
-            const item = itemMap[key];
-            elm.innerHTML = item && item.name ? item.name : key;
-        });
-        document.querySelectorAll("[data-loc-itemMap-norm]").forEach(elm => {
-            const key = elm.getAttribute("data-loc-itemMap-norm");
-            const item = itemMap[key];
-            elm.innerHTML = item && item.name ? normalizeText(item.name) : key;
-        });
-        document.querySelectorAll("[data-loc-itemMap-tc]").forEach(elm => {
-            const key = elm.getAttribute("data-loc-itemMap-tc");
-            const item = itemMap[key];
-            elm.innerHTML = item && item.name ? toTitleCase(item.name) : key;
-        });
-        document.querySelectorAll("[data-loc-inc]").forEach(elm => {
-            const incWith = elm
-                .getAttribute("data-loc-inc")
-                .split("|")
-                .map(key => {
-                    if (key.startsWith("/")) {
-                        return toTitleCase(itemMap[key]?.name ?? key);
-                    }
-                    return loc(key).replace(/<[^>]+>/g, "");
-                })
-                .join(", ");
-            const incText = `${loc("worldState_incompatibleWith")} ${incWith}`;
-            elm.title = elm.hasAttribute("data-loc-title") ? `${locTitle(elm)}\n\n${incText}` : incText;
-        });
-        document.querySelectorAll("[data-loc-replace]").forEach(elm => {
-            elm.innerHTML = elm.innerHTML
-                .replaceAll("|val|", "|VAL|")
-                // de and uk for no reason adds space between value and %
-                .replaceAll("|VAL| %", "|VAL|%") // de
-                .replaceAll("|VAL|&nbsp;%", "|VAL|%"); // uk
-            const val = elm.getAttribute("data-loc-replace");
-            elm.innerHTML = elm.innerHTML.replace("|VAL|", itemMap[val]?.name ?? val);
-            if (elm.getAttribute("data-loc") == "worldState_lunarNewYearEntry") {
-                const animal = loc(
-                    `worldState_lunarNewYearAnimal${((parseInt(elm.getAttribute("data-loc-replace")) - 4) % 12) + 1}`
-                );
-                elm.innerHTML = elm.innerHTML.replace("|ANIMAL|", animal);
+    window.itemListPromise.then(updateLocTexts);
+}
+
+function locHtml(tag) {
+    return loc(tag).replace("[EN]", '<abbr title="UNTRANSLATED">[EN]</abbr>');
+}
+
+// {key:loc}, {key:itemMap}, {key:itemMap:norm}, {key:itemMap:tc}
+// can be followed by values for the placeholders, which can be references too: {key:loc:VAL=1|NAME={key:itemMap}}
+function replaceTextRefs(text, itemMap) {
+    const replaced = text.replace(
+        /\{([^{}:]+):(?:(loc)|itemMap(?::(norm|tc))?)(?::([^{}]*))?\}/g,
+        (match, key, isLoc, textCase, values) => {
+            if (!isLoc && !itemMap) return match;
+            let str = isLoc ? locHtml(key) : itemMap[key]?.name || key;
+            if (textCase && str != key) {
+                str = textCase == "tc" ? toTitleCase(str) : normalizeText(str);
             }
-        });
-    });
+            for (const value of values?.split("|") ?? []) {
+                const [, name, replacement] = value.match(/^(\w+)=(.*)$/);
+                str = str
+                    // de and uk for no reason adds space between value and %
+                    .replace(new RegExp(`\\|${name}\\|\\s%`, "gi"), `|${name}|%`)
+                    .replace(new RegExp(`\\|${name}\\|`, "gi"), () => replacement);
+            }
+            return str;
+        }
+    );
+    return replaced == text ? text : replaceTextRefs(replaced, itemMap);
 }
 
 function replacePluralForms(text, values) {
-    const webui_lang = webUITranslations.indexOf(window.lang) == -1 ? "en" : lang;
-    const pluralRules = new Intl.PluralRules(webui_lang == "tc" ? "zh" : webui_lang); // tc isn't valid code for Intl so use zh instead
+    const pluralRules = new Intl.PluralRules(getIntlLang());
     const pluralCategories = pluralRules.resolvedOptions().pluralCategories;
 
     return text.replace(/\|(\w+)\||\{(\w+):plural:([^{}]+)\}/g, (match, variable, pluralVariable, forms) => {
@@ -1041,6 +1045,7 @@ const icons = {
     chartSimple: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--!Font Awesome Free 6.5.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2024 Fonticons, Inc.--><path d="M160 80c0-26.5 21.5-48 48-48h32c26.5 0 48 21.5 48 48V432c0 26.5-21.5 48-48 48H208c-26.5 0-48-21.5-48-48V80zM0 272c0-26.5 21.5-48 48-48H80c26.5 0 48 21.5 48 48V432c0 26.5-21.5 48-48 48H48c-26.5 0-48-21.5-48-48V272zM368 96h32c26.5 0 48 21.5 48 48V432c0 26.5-21.5 48-48 48H368c-26.5 0-48-21.5-48-48V144c0-26.5 21.5-48 48-48z"/></svg>`,
     check: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--!Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2025 Fonticons, Inc.--><path d="M438.6 105.4c12.5 12.5 12.5 32.8 0 45.3l-256 256c-12.5 12.5-32.8 12.5-45.3 0l-128-128c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0L160 338.7 393.4 105.4c12.5-12.5 32.8-12.5 45.3 0z"/></svg>`,
     childReaching: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--!Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2025 Fonticons, Inc.--><path d="M256 64A64 64 0 1 0 128 64a64 64 0 1 0 128 0zM152.9 169.3c-23.7-8.4-44.5-24.3-58.8-45.8L74.6 94.2C64.8 79.5 45 75.6 30.2 85.4s-18.7 29.7-8.9 44.4L40.9 159c18.1 27.1 42.8 48.4 71.1 62.4L112 480c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96 32 0 0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-258.4c29.1-14.2 54.4-36.2 72.7-64.2l18.2-27.9c9.6-14.8 5.4-34.6-9.4-44.3s-34.6-5.5-44.3 9.4L291 122.4c-21.8 33.4-58.9 53.6-98.8 53.6c-12.6 0-24.9-2-36.6-5.8c-.9-.3-1.8-.7-2.7-.9z"/></svg>`,
+    circleDot: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc. --><path d="M256 512a256 256 0 1 1 0-512 256 256 0 1 1 0 512zm0-464a208 208 0 1 0 0 416 208 208 0 1 0 0-416zm0 304a96 96 0 1 1 0-192 96 96 0 1 1 0 192z"/></svg>`,
     circleStop: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--!Font Awesome Free 6.7.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2025 Fonticons, Inc.--><path d="M464 256A208 208 0 1 0 48 256a208 208 0 1 0 416 0zM0 256a256 256 0 1 1 512 0A256 256 0 1 1 0 256zm192-96l128 0c17.7 0 32 14.3 32 32l0 128c0 17.7-14.3 32-32 32l-128 0c-17.7 0-32-14.3-32-32l0-128c0-17.7 14.3-32 32-32z"/></svg>`,
     feather: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--!Font Awesome Free 6.5.2 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2024 Fonticons, Inc.--><path d="M278.5 215.6L23 471c-9.4 9.4-9.4 24.6 0 33.9s24.6 9.4 33.9 0l57-57h68c49.7 0 97.9-14.4 139-41c11.1-7.2 5.5-23-7.8-23c-5.1 0-9.2-4.1-9.2-9.2c0-4.1 2.7-7.6 6.5-8.8l81-24.3c2.5-.8 4.8-2.1 6.7-4l22.4-22.4c10.1-10.1 2.9-27.3-11.3-27.3l-32.2 0c-5.1 0-9.2-4.1-9.2-9.2c0-4.1 2.7-7.6 6.5-8.8l112-33.6c4-1.2 7.4-3.9 9.3-7.7C506.4 207.6 512 184.1 512 160c0-41-16.3-80.3-45.3-109.3l-5.5-5.5C432.3 16.3 393 0 352 0s-80.3 16.3-109.3 45.3L139 149C91 197 64 262.1 64 330v55.3L253.6 195.8c6.2-6.2 16.4-6.2 22.6 0c5.4 5.4 6.1 13.6 2.2 19.8z"/></svg>`,
     forward: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--!Font Awesome Free v7.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2026 Fonticons, Inc.--><path d="M371.7 43.1C360.1 32 343 28.9 328.3 35.2S304 56 304 72l0 136.3-172.3-165.1C120.1 32 103 28.9 88.3 35.2S64 56 64 72l0 368c0 16 9.6 30.5 24.3 36.8s31.8 3.2 43.4-7.9L304 303.7 304 440c0 16 9.6 30.5 24.3 36.8s31.8 3.2 43.4-7.9l192-184c7.9-7.5 12.3-18 12.3-28.9s-4.5-21.3-12.3-28.9l-192-184z"/></svg>`,
@@ -1055,7 +1060,9 @@ const icons = {
 };
 
 const itemToString = item => item.name;
-const itemToStringWithSubtype = item => (item.subtype ? item.name + " (" + item.subtype + ")" : item.name);
+const iconStat = (locKey, icon, value) => ` <span title='${loc(locKey)}'>${icon} ${value}</span>`;
+
+const itemToStringWithSubtype = item => (item.subtype ? item.name + " " + item.subtype : item.name);
 const itemToStringWithUniqueName = item => item.name + " [" + item.uniqueName.split("/").pop() + "]";
 const itemToStringWithSubtypeAndUniqueName = item =>
     itemToStringWithSubtype(item) + " [" + item.uniqueName.split("/").pop() + "]";
@@ -1203,436 +1210,6 @@ function fetchItemList() {
                 InnateRadDamage: getAddDict("/Lotus/Language/Game/DT_RADIATION_NoIcon"),
                 InnateToxinDamage: getAddDict("/Lotus/Language/Game/DT_POISON_NoIcon")
             };
-
-            // Add mods missing in data sources
-            data.mods.push(
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/CommonModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "0"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/CommonLvl1ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "1"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/CommonLvl2ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "2"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/CommonLvl3ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "3"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/UncommonModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "0"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/UncommonLvl1ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "1"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/UncommonLvl2ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "2"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/UncommonLvl3ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "3"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/UncommonLvl4ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "4"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/UncommonLvl5ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "5"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/RareModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "0"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/RareLvl1ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "1"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/RareLvl2ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "2"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/RareLvl3ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "3"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/RareLvl4ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "4"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/RareLvl5ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/FusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "5"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "0"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl1ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "1"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl2ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "2"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl3ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "3"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl4ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "4"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl5ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "5"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl6ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "6"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl7ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "7"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl8ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "8"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl9ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "9"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyCommonLvl10ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/COMMON"))
-                        .replace("|VALUE|", "10"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "0"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl1ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "1"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl2ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "2"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl3ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "3"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl4ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "4"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl5ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "5"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl6ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "6"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl7ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "7"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl8ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "8"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl9ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "9"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyUncommonLvl10ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/UNCOMMON"))
-                        .replace("|VALUE|", "10"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "0"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl1ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "1"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl2ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "2"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl3ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "3"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl4ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "4"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl5ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "5"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl6ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "6"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl7ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "7"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl8ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "8"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl9ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "9"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegacyRareLvl10ModFuser",
-                    name: loc("code_fusionCore")
-                        .replace("|TYPE|", getAddDict("/Lotus/Language/Items/LegacyFusionPart"))
-                        .replace("|RARITY|", getAddDict("/Lotus/Language/Labels/RARE"))
-                        .replace("|VALUE|", "10"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Fusers/LegendaryModFuser",
-                    name: getAddDict("/Lotus/Language/Items/LegendaryFusionPart"),
-                    fusionLimit: 0
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/CosmeticEnhancers/Peculiars/CyoteMod",
-                    name: getAddDict("/Lotus/Language/Mods/PerculiarCyoteMod")
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Warframe/Intermediate/AvatarPickupBonusModIntermediate",
-                    name: getAddDict("/Lotus/Language/Items/WarframeModPickupBonus") + " " + loc("code_badItem")
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Warframe/AvatarStaminaCostMultiplierMod",
-                    name: getAddDict("/Lotus/Language/Items/WarframeModStaminaCost")
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Warframe/AvatarShieldToStaminaMod",
-                    name: getAddDict("/Lotus/Language/Items/WarframeModShieldToStamina"),
-                    fusionLimit: 3
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Warframe/AvatarStaminaMaxMod",
-                    name: getAddDict("/Lotus/Language/Items/WarframeModStaminaMax")
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Warframe/AvatarStaminaRechargeRateMod",
-                    name: getAddDict("/Lotus/Language/Items/WarframeModStaminaRechargeRate")
-                },
-                {
-                    uniqueName: "/Lotus/Upgrades/Mods/Melee/WeaponStaminaBonusMod",
-                    name: getAddDict("/Lotus/Language/Items/MeleeModStaminaBonus")
-                }
-            );
 
             // Add modular weapons
             data.OperatorAmps.push({
@@ -1834,7 +1411,7 @@ function fetchItemList() {
                     const nameToItems = {};
                     items.forEach(item => {
                         if (item.challengeType) {
-                            item.subtype = loc("worldState_nightwaveChallenge_" + item.challengeType);
+                            item.subtype = `(${loc("worldState_nightwaveChallenge_" + item.challengeType)})`;
                         }
                         item.name = item.name.replace(/<.+>/g, "").trim();
                         if (item.name == "") {
@@ -1854,6 +1431,10 @@ function fetchItemList() {
                             ].includes(item.uniqueName)
                         ) {
                             item.name = loc("code_updateSuffix").replace("|TYPE|", item.name).replace("|VALUE|", "5");
+                        }
+                        if (item.fusionCore) {
+                            item.name += ` (${item.fusionCore.rarity})`;
+                            item.subtype = `★ ${item.fusionCore.level}/${item.fusionCore.maxLevel}`;
                         }
                         if ("badReason" in item) {
                             if (item.badReason == "starter") {
@@ -2030,12 +1611,7 @@ const modularWeapons = [
 async function populateInventoryRoute() {
     const [data, itemMap] = await Promise.all([awaitAuthz().then(getInventoryData), window.itemListPromise]);
 
-    document.getElementById("typeName-tab").classList.remove("active");
-    document.getElementById("typeName-tab-content").classList.remove("active", "show");
     document.getElementById("typeName-type").value = "";
-
-    document.getElementById("miscItems-tab").classList.add("active");
-    document.getElementById("miscItems-tab-content").classList.add("active", "show");
 
     ["RegularCredits", "PremiumCredits", "FusionPoints", "PrimeTokens", "CrewShipFusionPoints"].forEach(currency => {
         document.getElementById(currency + "-owned").textContent = loc("currency_owned").replaceAll(
@@ -2426,10 +2002,58 @@ async function populateInventoryRoute() {
         document.getElementById("FlavourItems-list").appendChild(tr);
     });
 
+    document.getElementById("Ships-list").innerHTML = "";
+    data.Ships.forEach(item => {
+        const isActive = item.ItemId.$oid == data.ActiveShipId?.$oid;
+        const tr = document.createElement("tr");
+        tr.setAttribute("data-item-type", item.ItemType);
+        {
+            const td = document.createElement("td");
+            td.textContent = itemMap[item.ItemType]?.name ?? item.ItemType;
+            if (isActive) td.textContent += " | " + loc("code_active");
+            tr.appendChild(td);
+        }
+        {
+            const td = document.createElement("td");
+            td.classList = "text-end text-nowrap";
+            if (!isActive) {
+                const a = document.createElement("a");
+                a.href = "#";
+                a.onclick = function (event) {
+                    event.preventDefault();
+                    setActiveShip(item.ItemId.$oid);
+                };
+                a.title = loc("code_setActiveShip");
+                a.innerHTML = icons.circleDot;
+                td.appendChild(a);
+            }
+            {
+                const a = document.createElement("a");
+                a.href = "/webui/details?productCategory=Ships&itemId=" + item.ItemId.$oid;
+                a.innerHTML = icons.feather;
+                td.appendChild(a);
+            }
+            if (!isActive) {
+                const a = document.createElement("a");
+                a.href = "#";
+                a.onclick = function (event) {
+                    event.preventDefault();
+                    removeShip(item.ItemId.$oid);
+                };
+                a.title = loc("code_remove");
+                a.innerHTML = icons.trash;
+                td.appendChild(a);
+            }
+            tr.appendChild(td);
+        }
+        document.getElementById("Ships-list").appendChild(tr);
+    });
+
     document.getElementById("WeaponSkins-list").innerHTML = "";
     data.WeaponSkins.forEach(item => {
         if (item.ItemId.$oid.startsWith("ca70ca70ca70ca70")) return;
         const tr = document.createElement("tr");
+        tr.setAttribute("data-item-type", item.ItemType);
         {
             const td = document.createElement("td");
             td.textContent = getWeaponSkinName(item, itemMap);
@@ -2472,8 +2096,7 @@ async function populateInventoryRoute() {
                 const td = document.createElement("td");
                 td.textContent = itemMap[item.ItemType]?.name ?? item.ItemType;
                 if (item.ItemCount > 1) {
-                    td.innerHTML +=
-                        " <span title='" + loc("code_count") + "'>🗍 " + parseInt(item.ItemCount) + "</span>";
+                    td.innerHTML += iconStat("code_count", "🗍", parseInt(item.ItemCount));
                 }
                 tr.appendChild(td);
             }
@@ -2502,13 +2125,26 @@ async function populateInventoryRoute() {
     data.QuestKeys.forEach(item => {
         const tr = document.createElement("tr");
         tr.setAttribute("data-item-type", item.ItemType);
-        const run = item.Progress[0]?.c ?? 0;
-        const stage = run == 0 ? item.Progress.length : item.Progress.map(p => p.c ?? 0).lastIndexOf(run);
+
+        // During a replay, the quest stays completed and stages that have been replayed have a higher completion count.
+        let run = item.Progress[0]?.c ?? 0;
+        let stage = item.Progress.findIndex(p => p.c < run);
+        let isReplay = run > 0 && stage != -1;
+        if (stage == -1) {
+            if (item.Completed && data.ActiveQuest == item.ItemType) {
+                isReplay = true;
+                run += 1;
+                stage = 0;
+            } else {
+                stage = run < 0 ? 0 : item.Progress.length;
+            }
+        }
+        const isCompleted = item.Completed && !isReplay;
 
         {
             const td = document.createElement("td");
             td.textContent = itemMap[item.ItemType]?.name ?? item.ItemType;
-            if (!item.Completed) {
+            if (!isCompleted) {
                 td.textContent +=
                     " | " + loc("code_stage") + ": [" + stage + "/" + itemMap[item.ItemType]?.chainLength + "]";
             } else {
@@ -2516,7 +2152,7 @@ async function populateInventoryRoute() {
             }
 
             if (run > 0) {
-                td.textContent += " | " + loc("code_replays") + ": " + (run + 1);
+                td.textContent += " | " + loc("code_replays") + ": " + run;
             }
 
             if (data.ActiveQuest == item.ItemType) td.textContent += " | " + loc("code_active");
@@ -2525,7 +2161,7 @@ async function populateInventoryRoute() {
         {
             const td = document.createElement("td");
             td.classList = "text-end text-nowrap";
-            if (data.ActiveQuest == item.ItemType && !item.Completed) {
+            if (data.ActiveQuest == item.ItemType && !isCompleted) {
                 console.log(data.ActiveQuest);
 
                 const a = document.createElement("a");
@@ -2538,7 +2174,7 @@ async function populateInventoryRoute() {
                 a.innerHTML = icons.circleStop;
                 td.appendChild(a);
             }
-            if (stage > 0) {
+            if (stage > 0 || isReplay) {
                 const a = document.createElement("a");
                 a.href = "#";
                 a.onclick = function (event) {
@@ -2549,7 +2185,7 @@ async function populateInventoryRoute() {
                 a.innerHTML = icons.arrowRotateRight;
                 td.appendChild(a);
             }
-            if (itemMap[item.ItemType]?.chainLength > stage && !item.Completed) {
+            if (itemMap[item.ItemType]?.chainLength > stage && !isCompleted) {
                 const a = document.createElement("a");
                 a.href = "#";
                 a.onclick = function (event) {
@@ -2573,7 +2209,7 @@ async function populateInventoryRoute() {
             }
             if (
                 itemMap[item.ItemType]?.chainLength > stage &&
-                !item.Completed &&
+                !isCompleted &&
                 itemMap[item.ItemType]?.chainLength > 1
             ) {
                 const a = document.createElement("a");
@@ -2817,12 +2453,9 @@ single.getRoute("/webui/mods").on("beforeload", async function () {
                         console.warn("malformed riven", { rivenType, fingerprint });
                         td.textContent += " [Malformed Riven]";
                     }
-                    td.innerHTML +=
-                        " <span title='" + loc("code_buffsNumber") + "'>▲ " + fingerprint.buffs.length + "</span>";
-                    td.innerHTML +=
-                        " <span title='" + loc("code_cursesNumber") + "'>▼ " + fingerprint.curses.length + "</span>";
-                    td.innerHTML +=
-                        " <span title='" + loc("code_rerollsNumber") + "'>⟳ " + (fingerprint.rerolls ?? 0) + "</span>";
+                    td.innerHTML += iconStat("code_buffsNumber", "▲", fingerprint.buffs.length);
+                    td.innerHTML += iconStat("code_cursesNumber", "▼", fingerprint.curses.length);
+                    td.innerHTML += iconStat("code_rerollsNumber", "⟳", fingerprint.rerolls ?? 0);
                     tr.appendChild(td);
                 }
                 {
@@ -2854,8 +2487,9 @@ single.getRoute("/webui/mods").on("beforeload", async function () {
             }
         }
         const tr = document.createElement("tr");
-        const rank = parseInt(JSON.parse(item.UpgradeFingerprint).lvl);
-        const maxRank = itemMap[item.ItemType]?.fusionLimit ?? 5;
+        const fusionCore = itemMap[item.ItemType]?.fusionCore;
+        const rank = fusionCore?.level ?? parseInt(JSON.parse(item.UpgradeFingerprint).lvl);
+        const maxRank = fusionCore?.maxLevel ?? itemMap[item.ItemType]?.fusionLimit ?? 5;
         {
             const td = document.createElement("td");
             td.textContent = itemMap[item.ItemType]?.name ?? item.ItemType;
@@ -2866,14 +2500,14 @@ single.getRoute("/webui/mods").on("beforeload", async function () {
             } else if (itemMap[item.ItemType]?.badReason == "notraw") {
                 // Assuming this is a riven with a pending challenge, so rank would be N/A, but otherwise it's fine.
             } else if (!Number.isNaN(rank)) {
-                td.innerHTML += " <span title='" + loc("code_rank") + "'>★ " + rank + "/" + maxRank + "</span>";
+                td.innerHTML += iconStat("code_rank", "★", rank + "/" + maxRank);
             }
             tr.appendChild(td);
         }
         {
             const td = document.createElement("td");
             td.classList = "text-end text-nowrap";
-            if (rank < maxRank) {
+            if (rank < maxRank && !fusionCore) {
                 const a = document.createElement("a");
                 a.href = "#";
                 a.onclick = function (event) {
@@ -2908,24 +2542,25 @@ single.getRoute("/webui/mods").on("beforeload", async function () {
     });
     data.RawUpgrades.forEach(item => {
         if (item.ItemCount > 0) {
-            const maxRank = itemMap[item.ItemType]?.fusionLimit ?? 5;
+            const fusionCore = itemMap[item.ItemType]?.fusionCore;
+            const rank = fusionCore?.level ?? 0;
+            const maxRank = fusionCore?.maxLevel ?? itemMap[item.ItemType]?.fusionLimit ?? 5;
             const tr = document.createElement("tr");
             {
                 const td = document.createElement("td");
                 td.textContent = itemMap[item.ItemType]?.name ?? item.ItemType;
                 if (maxRank > 0) {
-                    td.innerHTML += " <span title='" + loc("code_rank") + "'>★ 0/" + maxRank + "</span>";
+                    td.innerHTML += iconStat("code_rank", "★", rank + "/" + maxRank);
                 }
                 if (item.ItemCount > 1) {
-                    td.innerHTML +=
-                        " <span title='" + loc("code_count") + "'>🗍 " + parseInt(item.ItemCount) + "</span>";
+                    td.innerHTML += iconStat("code_count", "🗍", parseInt(item.ItemCount));
                 }
                 tr.appendChild(td);
             }
             {
                 const td = document.createElement("td");
                 td.classList = "text-end text-nowrap";
-                if (maxRank != 0) {
+                if (maxRank != 0 && !fusionCore) {
                     const a = document.createElement("a");
                     a.href = "#";
                     a.onclick = function (event) {
@@ -2993,7 +2628,9 @@ dictPromise.then(() => {
                 a.innerHTML = icons.plus;
                 butDiv.appendChild(a);
             }
-            if (!["QuestKeys", "Boosters", "FlavourItems", "ShipDecorations", "WeaponSkins"].includes(cardType)) {
+            if (
+                !["QuestKeys", "Boosters", "FlavourItems", "ShipDecorations", "WeaponSkins", "Ships"].includes(cardType)
+            ) {
                 const a = document.createElement("a");
                 a.href = "#";
                 a.onclick = function (event) {
@@ -3183,8 +2820,29 @@ function kickFromAlliance(guildId) {
 function getKey(input) {
     return document
         .getElementById(input.getAttribute("list"))
-        .querySelector("[value='" + input.value.replaceAll("'", "\\'") + "']")
+        .querySelector("[value='" + input.value.replaceAll("'", "\\'") + "']:not([disabled])")
         ?.getAttribute("data-key");
+}
+
+function attachUniqueCategoryHandlers(webuiData) {
+    for (const category of webuiData.uniqueCategories) {
+        const list = document.getElementById(category + "-list");
+        new MutationObserver(() => {
+            const owned = new Set(Array.from(list.children, tr => tr.getAttribute("data-item-type")));
+            owned.delete("/Lotus/Upgrades/Skins/Clan/BountyHunterBadgeItem"); // adding this again increases the bounty score
+            const options = Array.from(document.getElementById("datalist-" + category).children);
+            for (const option of options) {
+                option.disabled = owned.has(option.getAttribute("data-key"));
+            }
+
+            const nothingToAdd = options.length != 0 && options.every(option => option.disabled);
+            const input = document.getElementById("acquire-type-" + category);
+            const button = input.form.querySelector("button[type=submit]");
+            input.disabled = nothingToAdd;
+            button.toggleAttribute("data-nothing-to-add", nothingToAdd);
+            button.disabled = nothingToAdd || !grantedPermissions.includes("addItems");
+        }).observe(list, { childList: true });
+    }
 }
 
 function doAcquireEquipment(category) {
@@ -3378,13 +3036,7 @@ function doAcquireEvolution() {
         return;
     }
     window.itemListPromise.then(itemMap => {
-        if (!document.querySelector("#EvolutionProgress-list [data-item-type='" + uniqueName + "']")) {
-            setEvolutionProgress([
-                { ItemType: uniqueName, Rank: itemMap[uniqueName]?.permanentEvolutionWeapon ? 0 : 1 }
-            ]);
-        } else {
-            toast(loc("code_nothingToDo"));
-        }
+        setEvolutionProgress([{ ItemType: uniqueName, Rank: itemMap[uniqueName]?.permanentEvolutionWeapon ? 0 : 1 }]);
     });
 }
 
@@ -3466,6 +3118,8 @@ function addVaultItem(vaultType) {
                 updateGuild();
             });
         });
+    } else {
+        $(`#${vaultType}-count`).addClass("is-invalid").focus();
     }
 }
 
@@ -4165,6 +3819,8 @@ function doAcquireCountItems(category) {
                     toast(r.responseText);
                 });
         });
+    } else {
+        $(`#${category}-count`).addClass("is-invalid").focus();
     }
 }
 
@@ -4190,7 +3846,11 @@ function removeShipDecoration(uniqueName, count) {
 }
 
 function addItemByItemType() {
-    const ItemType = document.getElementById("typeName-type").value;
+    const ItemType = document.getElementById("typeName-type").value.trim();
+    if (!ItemType) {
+        $("#typeName-type").addClass("is-invalid").focus();
+        return;
+    }
     const ItemCount = parseInt($(`#typeName-count`).val());
     if (ItemCount != 0 && !Number.isNaN(ItemCount)) {
         revalidateAuthz().then(() => {
@@ -4222,6 +3882,8 @@ function addItemByItemType() {
                     toast(r.responseText);
                 });
         });
+    } else {
+        $("#typeName-count").addClass("is-invalid").focus();
     }
 }
 
@@ -4315,6 +3977,8 @@ function doAcquireMod() {
                     toast(r.responseText);
                 });
         });
+    } else {
+        $("#mod-count").addClass("is-invalid").focus();
     }
 }
 
@@ -5049,6 +4713,47 @@ async function populateDetailedViewRoute() {
                 formatDatetime("%Y-%m-%d %H:%M", Number(item.UmbraDate?.$date.$numberLong)) || "";
         }
 
+        if (cards.includes("shipCustomization-card")) {
+            const populateSelect = (id, options, current, emptyLabel) => {
+                const select = document.getElementById(id);
+                select.innerHTML = "";
+                select.appendChild(new Option(normalizeText(itemMap[emptyLabel]?.name ?? emptyLabel), ""));
+                if (current && !options.includes(current)) {
+                    options.push(current);
+                }
+                options
+                    .map(uniqueName => [
+                        uniqueName,
+                        uniqueName == "/Lotus/Upgrades/Skins/Liset/LisetSkinFlavourItemDefault"
+                            ? itemMap["/Lotus/Types/Items/Ships/DefaultShip"].name
+                            : (itemMap[uniqueName]?.name ?? uniqueName)
+                    ])
+                    .sort((a, b) => a[1].localeCompare(b[1]))
+                    .forEach(([uniqueName, name]) => select.appendChild(new Option(name, uniqueName)));
+                select.value = current;
+            };
+            populateSelect(
+                "shipCustomization-skin",
+                Object.keys(itemMap).filter(uniqueName => itemMap[uniqueName].shipSkin),
+                item.ShipExterior?.SkinFlavourItem ?? "",
+                "/Lotus/Language/Settings/Options_Default"
+            );
+            populateSelect(
+                "shipCustomization-sumdali",
+                Object.keys(itemMap).filter(uniqueName => itemMap[uniqueName].sumdali),
+                item.ShipExterior?.ShipAttachments?.HOOD_ORNAMENT ?? "",
+                "/Lotus/Language/Menu/Cosmetics_None"
+            );
+            populateSelect(
+                "shipCustomization-airSupportPower",
+                Object.keys(itemMap).filter(
+                    uniqueName => itemMap[uniqueName].parentName == "/Lotus/Types/Restoratives/LisetBaseAirSupportPower"
+                ),
+                item.AirSupportPower ?? "",
+                "/Lotus/Language/Settings/Options_Default"
+            );
+        }
+
         if (cards.includes("petStats-card")) {
             document.getElementById("petStats-integrity").value = item.Details.Integrity * 10;
             document.getElementById("petStats-loyalty").value = item.Details.Loyalty * 10;
@@ -5467,7 +5172,7 @@ single.getRoute("#guild-route").on("beforeload", function () {
                             const td = document.createElement("td");
                             td.textContent = itemMap[item.ItemType]?.name ?? item.ItemType;
                             if (item.ItemCount > 1) {
-                                td.innerHTML += ` <span title='${loc("code_count")}'>🗍 ${parseInt(item.ItemCount)}</span>`;
+                                td.innerHTML += iconStat("code_count", "🗍", parseInt(item.ItemCount));
                             }
                             tr.appendChild(td);
                         }
@@ -5726,13 +5431,18 @@ function doChangeSupportedSyndicate(uniqueName) {
 }
 
 function doAddCurrency(currency) {
+    const delta = document.getElementById(currency + "-delta").valueAsNumber;
+    if (!delta) {
+        $(`#${currency}-delta`).addClass("is-invalid").focus();
+        return;
+    }
     revalidateAuthz().then(() => {
         $.post({
             url: "/custom/addCurrency?" + window.authz + "&guildId=" + window.guildId,
             contentType: "application/json",
             data: JSON.stringify({
                 currency,
-                delta: document.getElementById(currency + "-delta").valueAsNumber
+                delta
             })
         }).then(function (newValue) {
             if (currency.startsWith("Vault")) {
@@ -6081,6 +5791,9 @@ function hideDetailedViewCards() {
 
 function getDetailedViewCards(category, item, itemMap) {
     const cards = [];
+    if (category == "Ships") {
+        return ["shipCustomization-card"];
+    }
     if (category != "Upgrades" && category != "WeaponSkins") {
         cards.push("equipmentFeatures-card");
     }
@@ -6235,6 +5948,35 @@ function setUmbraEchoes(data) {
         const index = inventory_data.Suits.findIndex(x => x.ItemId.$oid == oid);
         inventory_data.Suits[index] = updatedSuit;
         populateDetailedViewRoute();
+    });
+}
+
+function submitShipCustomization(event) {
+    event.preventDefault();
+    const oid = new URLSearchParams(window.location.search).get("itemId");
+    const skin = document.getElementById("shipCustomization-skin").value;
+    const sumdali = document.getElementById("shipCustomization-sumdali").value;
+    const airSupportPower = document.getElementById("shipCustomization-airSupportPower").value;
+    revalidateAuthz().then(() => {
+        $.post({
+            url: "/custom/setShipCustomization?" + window.authz,
+            contentType: "application/json",
+            data: JSON.stringify({ oid, skin, sumdali, airSupportPower })
+        }).done(function () {
+            inventory_data = undefined; // UI is up-to-date now, but subsequent updates will need to grab new data
+        });
+    });
+}
+
+function removeShip(oid) {
+    revalidateAuthz().then(() => {
+        $.get("/custom/removeItems?" + window.authz + "&category=Ships&oid=" + oid).always(() => updateInventory());
+    });
+}
+
+function setActiveShip(oid) {
+    revalidateAuthz().then(() => {
+        $.get("/api/setActiveShip.php?" + window.authz + "&shipId=" + oid).done(() => updateInventory());
     });
 }
 
@@ -6504,5 +6246,5 @@ function toTitleCase(srt) {
         .replace(/[_-]+/g, " ")
         .trim()
         .toLocaleLowerCase()
-        .replace(/(^|[\s])\p{L}/gu, match => match.toLocaleUpperCase());
+        .replace(/(?<![\p{L}\p{N}'’])\p{L}/gu, match => match.toLocaleUpperCase());
 }

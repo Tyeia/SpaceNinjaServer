@@ -4,6 +4,16 @@ import type { ICompletedDialogue, IDialogueCounter } from "../../types/inventory
 import type { IInventoryChanges } from "../../types/purchaseTypes.ts";
 import type { RequestHandler } from "express";
 import { logger } from "../../utils/logger.ts";
+import { toMongoDate } from "../../helpers/inventoryHelpers.ts";
+import { unixTimesInMs } from "../../constants/timeConstants.ts";
+import { detectiveEmailItems } from "../../constants/emailItems.ts";
+import gameToBuildVersionInt from "../../constants/gameToBuildVersionInt.ts";
+
+const accusationCooldowns = {
+    Lastbloom: "AvailableDate",
+    Manifold: "AvailableGiftDate",
+    Rustgarden: "RankUpExpiry"
+} as const;
 
 export const saveDialogueController: RequestHandler = async (req, res) => {
     const accountId = await getAccountIdForRequest(req);
@@ -35,6 +45,17 @@ export const saveDialogueController: RequestHandler = async (req, res) => {
         dialogue.Rank = request.Rank;
         dialogue.Chemistry += request.Chemistry;
         dialogue.QueuedDialogues = request.QueuedDialogues;
+        let accusationCooldown: (typeof accusationCooldowns)[keyof typeof accusationCooldowns] | undefined;
+        if (request.Booleans.includes("Accuse")) {
+            const accusedCase = request.Booleans.find(x => x in accusationCooldowns) as
+                | keyof typeof accusationCooldowns
+                | undefined;
+            if (accusedCase) {
+                accusationCooldown = accusationCooldowns[accusedCase];
+                dialogue[accusationCooldown] = new Date(tomorrowAt0Utc);
+            }
+            request.Booleans = request.Booleans.filter(x => x != "Accuse" && x != accusedCase);
+        }
         for (const bool of request.Booleans) {
             dialogue.Booleans.push(bool);
             if (bool == "LizzieShawzin") {
@@ -43,7 +64,35 @@ export const saveDialogueController: RequestHandler = async (req, res) => {
                     "/Lotus/Types/Items/EmailItems/LizzieShawzinSkinEmailItem",
                     inventoryChanges
                 );
+            } else if (bool == "FF1AdventureComplete") {
+                await addEmailItem(
+                    inventory,
+                    "/Lotus/Types/Items/EmailItems/AmirFFPosterEmailItem",
+                    inventoryChanges,
+                    undefined,
+                    gameToBuildVersionInt["43.0.0"]
+                );
+            } else if (bool in detectiveEmailItems) {
+                await addEmailItem(
+                    inventory,
+                    detectiveEmailItems[bool],
+                    inventoryChanges,
+                    undefined,
+                    gameToBuildVersionInt["44.1.4.1"] + 1
+                );
+                if (Object.keys(detectiveEmailItems).every(x => dialogue.Booleans.includes(x))) {
+                    await addEmailItem(
+                        inventory,
+                        "/Lotus/Types/Items/EmailItems/CompleteDetectiveEmailItem",
+                        inventoryChanges,
+                        undefined,
+                        gameToBuildVersionInt["44.1.4.1"] + 1
+                    );
+                }
             }
+        }
+        if (request.EventTriggered) {
+            dialogue.EventExpiry = inventory.noKimCooldowns ? new Date() : new Date(Date.now() + unixTimesInMs.week);
         }
         for (const bool of request.ResetBooleans) {
             const index = dialogue.Booleans.findIndex(x => x == bool);
@@ -72,13 +121,8 @@ export const saveDialogueController: RequestHandler = async (req, res) => {
         if (request.Data) {
             dialogue.Completed.push(request.Data);
             dialogue.AvailableDate = new Date(tomorrowAt0Utc);
-            await inventory.save();
-            res.json({
-                InventoryChanges: inventoryChanges,
-                AvailableDate: { $date: { $numberLong: tomorrowAt0Utc.toString() } }
-            });
         } else if (request.Gift) {
-            const inventoryChanges = updateCredits(inventory, request.Gift.Cost);
+            updateCredits(inventory, request.Gift.Cost, inventoryChanges);
             const gift = dialogue.Gifts.find(x => x.Item == request.Gift!.Item);
             if (gift) {
                 gift.GiftedQuantity += 1;
@@ -86,11 +130,22 @@ export const saveDialogueController: RequestHandler = async (req, res) => {
                 dialogue.Gifts.push({ Item: request.Gift.Item, GiftedQuantity: 1 });
             }
             dialogue.AvailableGiftDate = new Date(tomorrowAt0Utc);
-            await inventory.save();
+        }
+        await inventory.save();
+        if (request.Data) {
+            res.json({
+                InventoryChanges: inventoryChanges,
+                AvailableDate: { $date: { $numberLong: tomorrowAt0Utc.toString() } }
+            });
+        } else if (request.Gift) {
             res.json({
                 InventoryChanges: inventoryChanges,
                 AvailableGiftDate: { $date: { $numberLong: tomorrowAt0Utc.toString() } }
             });
+        } else if (request.EventTriggered) {
+            res.json({ EventExpiry: toMongoDate(dialogue.EventExpiry!) });
+        } else if (accusationCooldown) {
+            res.json({ [accusationCooldown]: toMongoDate(dialogue[accusationCooldown]) });
         } else {
             res.end();
         }
