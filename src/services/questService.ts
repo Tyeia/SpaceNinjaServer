@@ -26,8 +26,10 @@ import { eEquipmentFeatures } from "../types/equipmentTypes.ts";
 import { BV_LATEST } from "../constants/gameVersions.ts";
 import {
     archipelagoOnQuestCompleted,
+    archipelagoOnQuestEncounter,
     archipelagoOnQuestStage,
-    archipelagoWithholdsQuestItem
+    archipelagoWithholdsQuestItem,
+    archipelagoWithholdsQuestKey
 } from "./archipelago/archipelagoService.ts";
 
 export interface IUpdateQuestRequest {
@@ -132,12 +134,22 @@ export const resetQuestKeyToStage = (
 export const addQuestKey = (
     inventory: TInventoryDatabaseDocument,
     questKey: IQuestKeyDatabase,
-    silentFailure?: boolean
+    silentFailure?: boolean,
+    ignoreMultiworld?: boolean
 ): IQuestKeyClient | undefined => {
+    // Before the check below: the access item may have arrived before the quest was found in the world.
+    if (!ignoreMultiworld) {
+        archipelagoOnQuestEncounter(questKey.ItemType);
+    }
+
     if (inventory.QuestKeys.some(q => q.ItemType === questKey.ItemType)) {
         if (!silentFailure) {
             logger.warn(`Quest key ${questKey.ItemType} already exists. It will not be added`);
         }
+        return;
+    }
+
+    if (!ignoreMultiworld && archipelagoWithholdsQuestKey(questKey.ItemType)) {
         return;
     }
 
@@ -185,7 +197,8 @@ export const completeQuest = async (
                 b: []
             }))
         };
-        addQuestKey(inventory, completedQuestKey);
+        // Completing a quest outright (WebUI) is deliberate, so it may add the key.
+        addQuestKey(inventory, completedQuestKey, false, true);
         existingQuestKey = inventory.QuestKeys.find(qk => qk.ItemType === questKey)!;
     } else if (existingQuestKey.Completed) {
         return;

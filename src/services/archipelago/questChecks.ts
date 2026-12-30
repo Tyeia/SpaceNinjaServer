@@ -2,7 +2,7 @@
  * Which quest locations a quest event completes, and which vanilla grants it must no longer make.
  * See the "quest_reward" and "quest_unlock" triggers that the apworld writes into locations.json.
  */
-import type { IApPatchLocation } from "./patchFile.ts";
+import type { IApPatchItem, IApPatchLocation } from "./patchFile.ts";
 
 type TLocations = Record<string, IApPatchLocation>;
 
@@ -25,7 +25,18 @@ export const stageLocations = (locations: TLocations, questKey: string, stage: n
         )
         .map(([id]) => Number(id));
 
-/** Every reward of the quest, plus the unlocks for which this was the last quest still to be completed. */
+/** The unlock of a quest that is found in the world (it has no source quests), for when the game tries to give it. */
+export const encounterLocations = (locations: TLocations, questKey: string): number[] =>
+    Object.entries(locations)
+        .filter(
+            ([, { trigger }]) => trigger.kind == "quest_unlock" && !trigger.sources.length && trigger.target == questKey
+        )
+        .map(([id]) => Number(id));
+
+/**
+ * Every reward of the quest, plus the unlocks for which this was the last quest still to be completed. A quest found in
+ * the world also sends its own unlock: with the access item already received, the game may never offer it again.
+ */
 export const completionLocations = (
     locations: TLocations,
     questKey: string,
@@ -35,6 +46,9 @@ export const completionLocations = (
         .filter(([, { trigger }]) => {
             if (trigger.kind == "quest_reward") {
                 return trigger.quest == questKey;
+            }
+            if (trigger.kind == "quest_unlock" && !trigger.sources.length) {
+                return trigger.target == questKey;
             }
             return (
                 trigger.kind == "quest_unlock" &&
@@ -62,3 +76,10 @@ export const isWithheldQuestItem = (locations: TLocations, questKey: string, ite
         );
     });
 };
+
+/**
+ * Whether the multiworld holds this quest's access item, in which case nothing else may hand out the quest key: not an
+ * NPC or a shop in the world, a mission drop or an earlier quest.
+ */
+export const isQuestAccessInPool = (items: Record<string, IApPatchItem>, questKey: string): boolean =>
+    Object.values(items).some(({ grant }) => grant.kind == "quest_access" && grant.quest == questKey);

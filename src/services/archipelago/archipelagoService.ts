@@ -16,7 +16,13 @@ import { ArchipelagoClient } from "./client.ts";
 import type { IApConnected, IApReceivedItem } from "./client.ts";
 import { applyPatchToConfigFile, findPatchPath, loadPatch, readSeedRecord } from "./patchFile.ts";
 import type { IApPatch, IApPatchItem, TApGrant } from "./patchFile.ts";
-import { completionLocations, isWithheldQuestItem, stageLocations } from "./questChecks.ts";
+import {
+    completionLocations,
+    encounterLocations,
+    isQuestAccessInPool,
+    isWithheldQuestItem,
+    stageLocations
+} from "./questChecks.ts";
 import { deleteState, loadState, saveState } from "./state.ts";
 import type { IUnshownCheck } from "./state.ts";
 import type { IArchipelagoState } from "./state.ts";
@@ -302,7 +308,7 @@ export const applyInventoryGrant = (
             }
             return [message(name, `${note}. ${grant.planet} is unlocked.`)];
         case "quest_access":
-            addQuestKey(inventory, { ItemType: grant.quest, unlock: true, Completed: false, Progress: [] }, true);
+            addQuestKey(inventory, { ItemType: grant.quest, unlock: true, Completed: false, Progress: [] }, true, true);
             return [message(name, `${note}. The quest is now available.`)];
         case "item":
             return [message(name, note, { att: [grant.type] })];
@@ -510,6 +516,22 @@ export const archipelagoWithholdsQuestItem = (questKey: string, itemType: string
         return false;
     }
     logger.debug(`Archipelago: ${questKey} does not give ${itemType}; it is in the multiworld`);
+    return true;
+};
+
+/** Called when something in the game tries to give a quest key. */
+export const archipelagoOnQuestEncounter = (questKey: string): void => {
+    if (archipelagoActive()) {
+        reportQuestChecks(encounterLocations(patch!.locations, questKey));
+    }
+};
+
+/** Whether only the multiworld may give this quest key. The tutorial quests are started by the game itself. */
+export const archipelagoWithholdsQuestKey = (questKey: string): boolean => {
+    if (!archipelagoActive() || TUTORIAL_QUESTS.includes(questKey) || !isQuestAccessInPool(patch!.items, questKey)) {
+        return false;
+    }
+    logger.debug(`Archipelago: not adding ${questKey}; its access is in the multiworld`);
     return true;
 };
 
